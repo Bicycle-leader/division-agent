@@ -7,11 +7,12 @@ import re
 import sys
 import threading
 import webbrowser
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from landqa import DOCUMENTS, ROOT, Library, terms_for
+from landqa_http import JsonHandler
 
 DEFAULT_SOURCE_DIR = Path(r"D:\수수료 사례 캡처")
 HASHES = {
@@ -36,24 +37,7 @@ def source_files(folder):
 
 
 def make_handler(library, originals):
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt, *args):
-            # Queries and cadastral details stay in the current browser session.
-            pass
-
-        def send_data(self, status, content, mime):
-            self.send_response(status)
-            self.send_header("Content-Type", mime + "; charset=utf-8")
-            self.send_header("Content-Length", str(len(content)))
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            if self.command != "HEAD":
-                self.wfile.write(content)
-
-        def send_json(self, obj, status=200):
-            self.send_data(status, json.dumps(obj, ensure_ascii=False).encode(), "application/json")
-
+    class Handler(JsonHandler):
         def same_host(self):
             allowed = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
             return self.headers.get("Host", "").lower() in allowed
@@ -127,27 +111,7 @@ def make_handler(library, originals):
                 return self.send_json({"error": "로컬 페이지에서 질문해 주세요."}, 403)
             if urlsplit(self.path).path != "/api/ask":
                 return self.send_json({"error": "요청한 경로가 없습니다."}, 404)
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= 120_000 or self.headers.get_content_type() != "application/json":
-                    raise ValueError
-                obj = json.loads(self.rfile.read(length))
-                if not isinstance(obj, dict) or not isinstance(obj.get("question"), str):
-                    raise ValueError
-                question = obj["question"].strip()
-                history = obj.get("history", [])
-                if not 0 < len(question) <= 2000 or not isinstance(history, list) or len(history) > 6:
-                    raise ValueError
-                if any(not isinstance(h, dict) or not isinstance(h.get("question"), str)
-                       or len(h["question"]) > 2000 for h in history):
-                    raise ValueError
-            except (ValueError, UnicodeError, RecursionError):
-                return self.send_json({"error": "질문은 1~2,000자로 입력해 주세요."}, 400)
-            answer = library.ask(question, history)
-            for source in answer["sources"]:
-                if source["doc"] not in originals:
-                    source["url"] = ""
-            self.send_json(answer)
+            self.send_answer(library, originals)
 
     return Handler
 

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "",
+  "outputDirectory": "web",
+  "functions": {
+    "api/*.py": {
+      "includeFiles": "{data/*.json,landqa.py,guidance.py,landqa_http.py}",
+      "excludeFiles": "{scripts/**,tests/**,web/**}"
+    }
+  }
+}

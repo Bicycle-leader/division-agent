@@ -49,6 +49,7 @@ async function loadDocuments() {
     if (!response.ok) throw new Error();
     const result = await response.json();
     if (!Array.isArray(result.documents)) throw new Error();
+    byId("hosted-notice").hidden = result.mode !== "hosted";
     container.replaceChildren();
     byId("document-count").textContent = String(result.documents.length) + "권";
     if (!result.documents.length) {
@@ -67,7 +68,7 @@ async function loadDocuments() {
       const meta = [];
       if (Number.isInteger(doc.pages)) meta.push(doc.pages.toLocaleString("ko-KR") + "쪽");
       if (Number.isInteger(doc.records)) meta.push("검색 항목 " + doc.records.toLocaleString("ko-KR") + "건");
-      if (doc.available === false) meta.push("원본 PDF 위치 확인 필요");
+      if (doc.available === false) meta.push(result.mode === "hosted" ? "원본 PDF는 로컬에서 열람" : "원본 PDF 위치 확인 필요");
       label.append(element("span", "doc-title", doc.title), element("span", "doc-meta", meta.join(" · ")));
       entry.append(icon, label);
       container.append(entry);
