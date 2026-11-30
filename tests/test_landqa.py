@@ -35,8 +35,52 @@ class LandQuestionTests(unittest.TestCase):
     def test_followup_preserves_transaction(self):
         history = [{"question": "한 필지에만 근저당권이 있으면 합병할 수 있나요?"}]
         reply = self.library.ask("은행이 동의하면요?", history)
-        self.assertIn("합병할 수 없다고", reply["answer"])
+        self.assertIn("은행이 동의해도 합병할 수 없", reply["answer"])
         self.assertIn("handbook-135-2", [item["id"] for item in reply["sources"]])
+
+    def test_short_keywords_return_grounded_answers(self):
+        cases = (
+            ("맹지 분할", "case-3-86"),
+            ("금융기관 승낙, 근저당", "handbook-135-2"),
+            ("지목변경 서류", "handbook-143-1"),
+            ("논에서 밭", "handbook-145-1"),
+            ("전 · 답", "handbook-145-1"),
+            ("인접경계 소유자 승낙", "handbook-323-2"),
+            ("농지전용허가 없음 준공", "case-5-45"),
+            ("경지정리 2천㎡", "handbook-70-1"),
+            ("공유물분할판결 원고", "case-3-124"),
+            ("연접지 수수료", "case-3-53"),
+            ("공유수면 매립 미등록", "handbook-28-1"),
+        )
+        for question, expected in cases:
+            with self.subTest(question=question):
+                reply = self.library.ask(question)
+                self.assertEqual("matched", reply["status"])
+                self.assertIn(expected, [source["id"] for source in reply["sources"]])
+
+    def test_short_followup_reuses_inferred_topic(self):
+        reply = self.library.ask("서류", [{"question": "근저당 은행 동의"}])
+        self.assertEqual("handbook-131-1", reply["sources"][0]["id"])
+        self.assertIn("합병", reply["notes"][0])
+
+    def test_ambiguous_keywords_offer_specific_choices(self):
+        for question, expected in (
+            ("무허가 건축물", ["무허가 건축물 분할", "무허가 건축물 합병"]),
+            ("연접지", ["합병 연접", "지적측량 연접지 수수료"]),
+            ("합병 기간", ["합병 신청기한", "합병 처리기간"]),
+        ):
+            with self.subTest(question=question):
+                reply = self.library.ask(question)
+                self.assertEqual("insufficient", reply["status"])
+                self.assertEqual([], reply["sources"])
+                self.assertEqual(expected, reply["followups"])
+                for followup in expected:
+                    self.assertTrue(self.library.ask(followup)["sources"], followup)
+
+    def test_standalone_year_does_not_treat_old_fees_as_current(self):
+        reply = self.library.ask("2026 합병 비용")
+        self.assertEqual("insufficient", reply["status"])
+        self.assertIn("2022년 자료", reply["answer"])
 
     def test_corrected_reply_and_historical_scope(self):
         reply = self.library.ask("사례 5-267")

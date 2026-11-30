@@ -68,3 +68,10 @@ class HostedTests(unittest.TestCase):
                 code, _, payload = request(ask_handler, "POST", "/api/ask", bad_body)
                 self.assertEqual(400, code)
                 self.assertTrue(payload["error"])
+
+    def test_hosted_ask_understands_keywords(self):
+        body = json.dumps({"question": "근저당 은행 동의"}, ensure_ascii=False).encode("utf-8")
+        code, _, payload = request(ask_handler, "POST", "/api/ask", body)
+        self.assertEqual(200, code)
+        self.assertIn("은행이 동의해도 합병할 수 없", payload["answer"])
+        self.assertEqual("handbook-135-2", payload["sources"][0]["id"])

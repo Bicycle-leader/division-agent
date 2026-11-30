@@ -168,7 +168,7 @@ function showAnswer(question, reply) {
   examples.hidden = true;
   reset.hidden = false;
   input.value = "";
-  input.placeholder = "앞선 질문에 이어 궁금한 내용을 입력하세요.";
+  input.placeholder = "이어 묻고 싶은 내용이나 조건을 입력하세요.";
   card.querySelector(".answer-heading").focus();
 }
 

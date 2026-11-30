@@ -22,17 +22,35 @@ CHAPTERS = {
 }
 TOPIC_PATTERNS = {
     "합병": r"합병|합필|필지.{0,5}합치|땅.{0,4}합치|필지.{0,4}합칠|땅.{0,4}합칠",
-    "분할": r"분할|분필|필지.{0,5}나[누눌눠]|땅.{0,7}나[누눌눠]|쪼[개갤갰]|맹지|(?:경지정리|농지).{0,18}나[누눌눠]",
+    "분할": r"분할|분필|필지.{0,5}나[누눌눠]|땅.{0,7}나[누눌눠]|쪼[개갤갰]|(?:경지정리|농지).{0,18}나[누눌눠]",
     "지목변경": r"지목변경|지목을?.{0,7}(?:바[꾸꿀꿔]|변경)|농지.{0,3}대지로|(?:논을?밭|밭을?논)(?:으로)?바[꾸꿀꿔]",
     "등록사항정정": r"등록사항의?정정|경계정정|경계.{0,12}(?:정정|바로잡|틀렸)|면적을?정정|등록사항을?바로잡",
     "등록전환": r"등록전환|임야대장.{0,10}토지대장",
     "신규등록": r"신규등록|새로등록|미등록토지",
 }
+# These cues are specific enough to propose a topic when the user leaves it out.
+# Terms such as "연접지" are kept separate because they occur in multiple workflows.
+KEYWORD_TOPICS = {
+    "분할": r"맹지|(?:최소분할면적|분할제한면적)|(?=.*(?:경지정리|농업생산기반정비사업))(?=.*(?:2천|2000))",
+    "합병": r"근저당|신탁등기|(?=.*(?:은행|금융기관))(?=.*(?:동의|승낙))",
+    "지목변경": r"논에서밭|밭에서논|전에서답|답에서전|전답과수원상호간|"
+                r"(?=.*농지전용)(?=.*(?:없음|없이|미허가|미신고|받지않))(?=.*준공)",
+    "등록전환": r"(?=.*임야대장)(?=.*토지대장)",
+    "신규등록": r"(?=.*(?:공유수면|미등록))(?=.*매립)",
+    "등록사항정정": r"(?=.*경계)(?=.*(?:인접|이웃))(?=.*(?:승낙서?|동의서?))",
+}
+SHARED_KEYWORDS = (
+    (r"^(?:연접지?|토지연접|필지연접|연접지적용|토지연접여부|고저차)$", ("합병 연접", "지적측량 연접지 수수료")),
+    (r"^(?:무허가|위반|불법)(?:건축물|건물|주택)(?:시정)?$", ("무허가 건축물 분할", "무허가 건축물 합병")),
+    (r"^(?:경지정리|농업생산기반정비사업)(?:농지)?$", ("경지정리 농지 분할", "경지정리 토지 합병", "경지정리 지목변경")),
+    (r"^(?:산지전용|농지전용)(?:허가|신고)?(?:준공전|준공)?$", ("등록전환 산지전용", "지목변경 준공", "농지 분할 허가")),
+    (r"^(?:소유자)?주소(?:다름|상이|불일치)$", ("합병 주소 다름", "등록사항정정 소유자 주소")),
+)
 INTENTS = {
     "첨부서류": r"첨부서류|구비서류|제출서류|서류|준비물",
-    "신청기한": r"신청기한|신청기간|신청.{0,5}언제|언제까지|며칠이내|몇일이내",
+    "신청기한": r"신청기한|신청기간|신청.{0,5}언제|언제까지|며칠이내|몇일이내|기한$",
     "수수료": r"수수료|비용|측량비",
-    "처리기간": r"처리기간|소요기간|며칠걸|얼마나걸|몇일걸",
+    "처리기간": r"처리기간|처리일수|소요기간|며칠걸|얼마나걸|몇일걸",
     "처리절차": r"처리절차|신청절차|절차|진행순서|처리순서|신청방법|어디에신청",
     "의의": r"뜻|정의|(?:이란|란)?(?:무엇인가요|뭐예요|뭔가요|의미인가요)$",
 }
@@ -67,6 +85,18 @@ def topics(text):
     return result
 
 
+def keyword_view(question):
+    text = compact(question)
+    words = set(re.findall(r"[가-힣]+", unicodedata.normalize("NFKC", question)))
+    if {"전", "답"} <= words <= {"전", "답", "지목변경", "서류", "첨부서류", "가능", "가능여부"}:
+        return text + "전답과수원상호간"
+    return text
+
+
+def inferred_topics(text):
+    return [topic for topic, cues in KEYWORD_TOPICS.items() if re.search(cues, text)]
+
+
 def terms_for(question):
     value = compact(question)
     terms = dict.fromkeys(topics(value))
@@ -91,19 +121,27 @@ def terms_for(question):
 def contextualize(question, history):
     """Carry a prior topic into elliptical follow-ups, stop at a topic change."""
     value = compact(question)
-    current = topics(value)
+    explicit = topics(value)
+    implied = inferred_topics(keyword_view(question))
     correction = re.search(r"^(내용정정|정정합|정정할|아까|사실은|말씀드린)", value)
     continuation = re.search(r"^(그럼|그러면|그경우|이경우|위사례|그렇다면|그때|이때|거기서)|[은는]요$|[인한됐]데요$|으면요$|라면요$|같으면|다르면|그서류|(?:금융기관|은행).{0,7}동의", value)
     intent_only = any(re.search(pattern, value) for pattern in INTENTS.values())
-    if current or not history or not (continuation or correction or intent_only):
+    if explicit or not history:
         return question
     for previous in reversed(history[-6:]):
         prior = previous["question"]
-        if topics(compact(prior)):
-            # A new procedural question needs the transaction, not the old intent.
-            if intent_only or correction or not re.search(r"^(그럼|그러면|그경우|이경우|위사례|그렇다면|그때|이때|거기서)|원고|피고|단독|(?:금융기관|은행)", value):
-                return " ".join(topics(compact(prior))) + " " + question
-            return prior + " " + question
+        previous_topics = topics(compact(prior)) or inferred_topics(keyword_view(prior))
+        if not previous_topics:
+            continue
+        if implied and not (continuation and set(implied) == set(previous_topics)):
+            return question
+        known_condition = any(guide.topic in previous_topics and re.search(guide.cues, value) for guide in GUIDES)
+        if not (continuation or correction or intent_only or known_condition or value == "기간"):
+            return question
+        keep_previous_facts = continuation and not (intent_only or correction) and re.search(
+            r"^(그럼|그러면|그경우|이경우|위사례|그렇다면|그때|이때|거기서)|원고|피고|단독|(?:금융기관|은행)", value)
+        context = previous_topics + ([prior] if keep_previous_facts else [])
+        return " ".join(context + [question])
     return question
 
 
@@ -214,13 +252,21 @@ class Library:
                 "url": f"/pdf/{entry.doc}#page={row['page']}"}
 
     def ask(self, question, history=()):
+        submitted = keyword_view(question)
         effective = contextualize(question, history)
-        q = compact(effective)
-        focus = topics(q)
-        tokens = terms_for(effective)
-        intent = next((i for i, p in INTENTS.items() if re.search(p, compact(question))), "")
+        q = keyword_view(effective)
+        explicit = topics(q)
+        inferred = inferred_topics(q) if not explicit else []
+        focus = explicit or inferred
+        search_question = " ".join(inferred + [effective])
+        tokens = terms_for(search_question)
+        intent = next((i for i, p in INTENTS.items() if re.search(p, submitted)), "")
         current_law = re.search(r"현행|최신|개정후|지금도|현재법|오늘기준|지금기준|현재기준|올해|요즘|(?:202[3-9]|20[3-9]\d)년", q)
-        def result(status, answer, refs=(), checks=()):
+        current_law = current_law or re.search(
+            r"^\s*(?:202[3-9]|20[3-9]\d)\s+(?!㎡|제곱|번지|번\b|필지|평\b)[가-힣]|"
+            r"(?:수수료|비용|기준)\s+(?:202[3-9]|20[3-9]\d)\s*$", unicodedata.normalize("NFKC", question))
+
+        def result(status, answer, refs=(), checks=(), followups=None):
             refs = list({e.data["id"]: e for e in refs if e is not None}.values())
             notes = [n for n in checks if n]
             if current_law:
@@ -229,8 +275,12 @@ class Library:
                     "\n\n2022년 자료에서 확인한 내용입니다.\n" + answer if refs else "")
             if effective != question:
                 notes.insert(0, "앞선 질문에서 이어서 검토한 주제 · " + ", ".join(focus))
+            elif len(inferred) == 1:
+                notes.insert(0, f"입력한 키워드를 토지 {inferred[0]} 질문으로 해석했습니다.")
             suggestions = []
-            if len(focus) == 1 and focus[0] in ("분할", "합병", "등록전환", "지목변경", "신규등록"):
+            if followups is not None:
+                suggestions = followups
+            elif len(focus) == 1 and focus[0] in ("분할", "합병", "등록전환", "지목변경", "신규등록"):
                 suggestions = [f"{focus[0]} 신청에 필요한 서류는 무엇인가요?", f"{focus[0]}의 처리절차는 어떻게 되나요?"]
                 suggestions = [s for s in suggestions if not (intent and re.search(INTENTS[intent], compact(s)))]
             return {"status": status, "answer": answer, "notes": notes, "followups": suggestions,
@@ -256,6 +306,25 @@ class Library:
         if re.search(r"(?:회사|법인|기업|주식회사).{0,5}합병|(?:회사|법인|기업)간합병|흡수합병", q) and not re.search(r"토지|필지|지목|지번|등기원인", q):
             return result("insufficient", "두 자료의 합병은 토지의 필지를 합하는 업무를 다룹니다. 회사 합병 절차는 이 자료의 범위를 벗어납니다.")
 
+        if len(inferred) > 1:
+            return result("insufficient", "입력한 조건이 여러 토지이동 업무에 걸쳐 있습니다. 먼저 확인할 업무를 골라 주세요.",
+                          followups=[f"{topic} {question}" for topic in inferred])
+        if not focus:
+            for cues, options in SHARED_KEYWORDS:
+                if re.search(cues, submitted):
+                    return result("insufficient", "같은 조건이라도 업무에 따라 기준이 달라집니다. 검토할 업무를 골라 주세요.",
+                                  followups=list(options))
+        if not intent and re.fullmatch(r"(?:토지)?(?:" + "|".join(CHAPTERS) + r")?기간", submitted):
+            return result("insufficient", "신청해야 하는 기한과 접수 후 처리에 걸리는 기간 중 어느 쪽이 궁금하신가요?",
+                          followups=[f"{topic} {name}" for topic in (focus or ["분할", "합병"])
+                                     for name in ("신청기한", "처리기간")])
+        survey_fee = re.search(r"측량.{0,5}(?:수수료|비용)|지적측량|한국국토정보공사", q)
+        survey_fee = survey_fee or (not focus and intent == "수수료" and "연접" in q)
+        if not focus and intent and not survey_fee:
+            subjects = ["분할", "합병", "지목변경"] + (["지적측량"] if intent == "수수료" else [])
+            return result("insufficient", f"어떤 업무의 {intent}를 확인할까요? 관련 업무를 골라 주세요.",
+                          followups=[f"{topic} {intent}" for topic in subjects])
+
         # Standard headings answer ordinary administrative questions. Specific
         # case facts are ranked separately to avoid applying a generic deadline.
         guide_matches = [g for g in GUIDES if g.topic in focus and re.search(g.cues, q)]
@@ -272,9 +341,14 @@ class Library:
                 return result("matched", answer, refs,
                               ["용도 변경된 범위, 인허가 및 준공 여부, 주된 용도에 포함되는 부분인지 확인하세요."])
         if intent == "수수료":
-            survey_fee = re.search(r"측량.{0,5}(?:수수료|비용)|지적측량|한국국토정보공사", q)
             if survey_fee:
-                ranked = self.search(effective + " 지적측량수수료")
+                if "연접" in q:
+                    return result("matched",
+                                  "사례 3-53의 2020년 회신은 같은 지번 또는 연접 필지에 두 종목 이상의 지적측량을 신청해 "
+                                  "한 번의 측량으로 마치는 경우, 당시 기준으로 추가 종목 기본단가의 30%를 감면한다고 설명합니다.",
+                                  [self.reference("case-3-53")],
+                                  ["측량 종목, 대상 필지, 한 번의 측량으로 완료하는지와 신청 시점의 수수료 기준을 확인하세요."])
+                ranked = self.search(search_question + " 지적측량수수료")
                 return result("related" if ranked else "insufficient",
                               "지적측량 수수료는 작업 종류와 대상 필지 등 산정 조건이 필요합니다. "
                               "관련 사례에서 산정 방식을 확인하고, 실제 금액은 신청 시점의 수수료 기준으로 계산해야 합니다.",
@@ -325,8 +399,13 @@ class Library:
             return result("related", "두 필지의 조건을 대조해야 합니다. 편람은 지번부여지역·지목·소유자, 연접 여부, 축척, 공유지분, 등기된 권리 등을 합병 제한의 판단 기준으로 제시합니다.",
                           [self.reference((129, "5.4")), self.reference((128, "5.2"))],
                           ["두 필지의 지목·소유자·공유지분이 같은지, 경계를 맞대는지, 각 필지에 어떤 등기가 있는지 알려주세요."])
+        if broad:
+            definition = self.procedure(focus[0], "의의", tokens)
+            if definition:
+                overview, item = definition
+                return result("matched", overview, [item])
 
-        ranked = self.search(effective)
+        ranked = self.search(search_question)
         if not ranked or ranked[0][0] < 10 or ranked[0][1] < .27:
             return result("insufficient", "두 자료에서 질문에 대응하는 근거를 찾지 못했습니다. 검토하려는 토지이동 종류와 판단이 필요한 사실을 함께 적어 주세요.")
         score, coverage, best = ranked[0]
@@ -334,7 +413,9 @@ class Library:
         row = best.data
         if not broad and row.get("answer") and score >= 24 and coverage >= .55:
             label = "관련 " + row["kind"]
-            return result("related", f"{label} · {row['title']}\n\n이 자료의 조건이 질문과 일치하는지 아래 근거에서 확인하세요.", selected)
+            reply = clip(row["answer"], tokens, 650)
+            return result("related", f"{label} · {row['title']}\n\n회신 발췌\n{reply}", selected,
+                          ["아래 근거에서 사례의 질의 내용과 입력한 조건이 일치하는지 확인하세요."])
         if row["kind"] == "서식 원문" or row.get("image_only"):
             return result("related", "관련 서식은 이미지로 수록돼 있습니다. 아래 PDF 원문에서 항목과 작성 방법을 확인하세요.", selected)
         if best.doc == "handbook" and coverage >= .5 and row["kind"] == "업무편람" and not row.get("layout_sensitive"):
