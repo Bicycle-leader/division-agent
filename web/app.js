@@ -1,0 +1,244 @@
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+const form = byId("ask-form");
+const input = byId("question");
+const initialPlaceholder = input.placeholder;
+const submit = byId("submit");
+const reset = byId("reset");
+const message = byId("ask-message");
+const latest = byId("latest");
+const past = byId("past");
+const pastList = byId("past-list");
+const examples = byId("examples");
+const documents = new Map();
+const history = [];
+let busy = false;
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function pdfLink(value) {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value, window.location.origin);
+    if (url.origin === window.location.origin && url.pathname.startsWith("/pdf/")) {
+      return url.href;
+    }
+  } catch {
+    // A citation can still display its document and page when its URL is missing.
+  }
+  return "";
+}
+
+function setLink(link, href) {
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+}
+
+async function loadDocuments() {
+  const container = byId("documents");
+  container.replaceChildren(element("p", "library-state", "자료 목록을 불러오는 중입니다."));
+  try {
+    const response = await fetch("/api/status");
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    if (!Array.isArray(result.documents)) throw new Error();
+    container.replaceChildren();
+    byId("document-count").textContent = String(result.documents.length) + "권";
+    if (!result.documents.length) {
+      container.append(element("p", "library-state", "등록된 자료가 없습니다."));
+    }
+    for (const doc of result.documents) {
+      documents.set(doc.id, doc.title);
+      const entry = element(doc.available === false ? "div" : "a", "document");
+      if (doc.available !== false) {
+        setLink(entry, "/pdf/" + encodeURIComponent(doc.id) + "#page=1");
+        entry.setAttribute("aria-label", doc.title + " 원본 PDF 열기 (새 창)");
+      }
+      const icon = element("span", "book");
+      icon.setAttribute("aria-hidden", "true");
+      const label = element("span");
+      const meta = [];
+      if (Number.isInteger(doc.pages)) meta.push(doc.pages.toLocaleString("ko-KR") + "쪽");
+      if (Number.isInteger(doc.records)) meta.push("검색 항목 " + doc.records.toLocaleString("ko-KR") + "건");
+      if (doc.available === false) meta.push("원본 PDF 위치 확인 필요");
+      label.append(element("span", "doc-title", doc.title), element("span", "doc-meta", meta.join(" · ")));
+      entry.append(icon, label);
+      container.append(entry);
+    }
+  } catch {
+    const state = element("div", "library-state", "자료 목록을 불러오지 못했습니다. ");
+    const retry = element("button", "retry", "다시 불러오기");
+    retry.type = "button";
+    retry.addEventListener("click", loadDocuments);
+    state.append(retry);
+    container.replaceChildren(state);
+  }
+}
+
+function pageRange(source) {
+  if (!source.page) return "";
+  const end = Number(source.end_page) > Number(source.page) ? "–" + source.end_page : "";
+  return "PDF " + source.page + end + "쪽";
+}
+
+function renderSource(source, index) {
+  const box = element("details", "source");
+  box.open = index === 0;
+  const summary = element("summary");
+  summary.append(document.createTextNode("[" + (index + 1) + "] " + (source.title || source.section || "근거 원문")));
+  const docName = documents.get(source.doc) || source.doc;
+  const meta = [docName, pageRange(source)];
+  if (source.printed) meta.push("책자 " + source.printed + (/쪽$/.test(source.printed) ? "" : "쪽"));
+  if (source.section && source.section !== source.title) meta.push(source.section);
+  if (source.kind) meta.push(source.kind);
+  summary.append(element("span", "source-meta", meta.filter(Boolean).join(" · ")));
+  box.append(summary);
+  if (source.excerpt) box.append(element("blockquote", "", source.excerpt));
+  const url = pdfLink(source.url);
+  if (url) {
+    const link = element("a", "source-link", "PDF 원문 열기 ↗");
+    setLink(link, url);
+    link.setAttribute("aria-label", (docName || "자료") + " " + pageRange(source) + " 열기 (새 창)");
+    box.append(link);
+  }
+  return box;
+}
+
+function renderAnswer(question, reply) {
+  const card = element("article", "answer-card");
+  card.dataset.status = reply.status;
+  const types = {
+    matched: "자료 기반 답변",
+    related: "관련 자료 검토",
+    insufficient: "판단 근거 부족"
+  };
+  const heading = element("h2", "answer-heading", question);
+  heading.tabIndex = -1;
+  card.append(element("span", "response-type", types[reply.status]), heading, element("p", "answer-text", reply.answer));
+  if (Array.isArray(reply.notes) && reply.notes.length) {
+    const notes = element("div", "answer-notes");
+    for (const note of reply.notes) notes.append(element("p", "", note));
+    card.append(notes);
+  }
+  if (Array.isArray(reply.sources) && reply.sources.length) {
+    const sources = element("div", "sources");
+    sources.append(element("h3", "", "근거 자료"));
+    reply.sources.forEach((source, index) => sources.append(renderSource(source, index)));
+    card.append(sources);
+  }
+  if (Array.isArray(reply.followups) && reply.followups.length) {
+    const followups = element("div", "followups");
+    followups.append(element("h3", "", "이어서 검토할 질문"));
+    for (const text of reply.followups) {
+      const button = element("button", "followup", text);
+      button.type = "button";
+      button.addEventListener("click", () => {
+        if (busy) return;
+        input.value = text;
+        form.requestSubmit();
+      });
+      followups.append(button);
+    }
+    card.append(followups);
+  }
+  return card;
+}
+
+function showAnswer(question, reply) {
+  if (latest.firstElementChild) {
+    const previous = element("details", "past-item");
+    previous.append(element("summary", "", history[history.length - 1].question), latest.firstElementChild);
+    pastList.prepend(previous);
+    past.hidden = false;
+    // Only the current answer's suggestions belong to the active conversation.
+    previous.querySelector(".followups")?.remove();
+  }
+  const card = renderAnswer(question, reply);
+  latest.replaceChildren(card);
+  history.push({question});
+  latest.hidden = false;
+  examples.hidden = true;
+  reset.hidden = false;
+  input.value = "";
+  input.placeholder = "앞선 질문에 이어 궁금한 내용을 입력하세요.";
+  card.querySelector(".answer-heading").focus();
+}
+
+function setBusy(state) {
+  busy = state;
+  submit.disabled = state;
+  input.readOnly = state;
+  reset.disabled = state;
+  form.setAttribute("aria-busy", String(state));
+  examples.querySelectorAll("button").forEach((button) => { button.disabled = state; });
+}
+
+async function ask(event) {
+  event.preventDefault();
+  if (busy) return;
+  const question = input.value.trim();
+  if (!question) {
+    input.focus();
+    message.className = "message error";
+    message.textContent = "질문 내용을 입력해 주세요.";
+    return;
+  }
+  setBusy(true);
+  message.className = "message";
+  message.textContent = "관련 기준과 사례를 찾고 있습니다.";
+  try {
+    const response = await fetch("/api/ask", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({question, history: history.slice(-6)})
+    });
+    const reply = await response.json();
+    if (!response.ok || typeof reply.answer !== "string" || !["matched", "related", "insufficient"].includes(reply.status)) {
+      throw new Error();
+    }
+    showAnswer(question, reply);
+    message.textContent = "";
+  } catch {
+    message.className = "message error";
+    message.textContent = "답변을 불러오지 못했습니다. 프로그램 실행 상태를 확인한 뒤 다시 질문해 주세요.";
+  } finally {
+    setBusy(false);
+  }
+}
+
+form.addEventListener("submit", ask);
+input.addEventListener("keydown", (event) => {
+  if (!event.isComposing && event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    form.requestSubmit();
+  }
+});
+examples.querySelectorAll(".example").forEach((button) => {
+  button.addEventListener("click", () => {
+    if (busy) return;
+    input.value = button.querySelector(".example-text").textContent;
+    form.requestSubmit();
+  });
+});
+reset.addEventListener("click", () => {
+  if (busy) return;
+  history.length = 0;
+  latest.replaceChildren();
+  pastList.replaceChildren();
+  latest.hidden = true;
+  past.hidden = true;
+  reset.hidden = true;
+  examples.hidden = false;
+  input.value = "";
+  input.placeholder = initialPlaceholder;
+  message.textContent = "";
+  input.focus();
+});
+loadDocuments();

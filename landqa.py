@@ -1,0 +1,363 @@
+"""Local, extractive Korean Q&A over the two 2022 cadastral publications."""
+import json
+import math
+import re
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+from guidance import GUIDES, PROCEDURES, PROCESSING_TIMES
+
+ROOT = Path(__file__).resolve().parent
+DOCUMENTS = {
+    "cases": ("2022 지적업무 사례집", 873),
+    "handbook": ("2022 토지이동업무편람", 921),
+}
+CHAPTERS = {
+    "토지이동": 1, "신규등록": 2, "등록전환": 3, "분할": 4, "합병": 5,
+    "지목변경": 6, "등록사항정정": 7, "도시개발사업": 8, "축척변경": 9,
+    "지적복구": 10, "지번변경": 11, "행정구역명칭변경": 12,
+    "바다로된토지": 13, "토지소유자정리": 14, "비법인등록번호": 15,
+}
+TOPIC_PATTERNS = {
+    "합병": r"합병|합필|필지.{0,5}합치|땅.{0,4}합치|필지.{0,4}합칠|땅.{0,4}합칠",
+    "분할": r"분할|분필|필지.{0,5}나[누눌눠]|땅.{0,7}나[누눌눠]|쪼[개갤갰]|맹지|(?:경지정리|농지).{0,18}나[누눌눠]",
+    "지목변경": r"지목변경|지목을?.{0,7}(?:바[꾸꿀꿔]|변경)|농지.{0,3}대지로|(?:논을?밭|밭을?논)(?:으로)?바[꾸꿀꿔]",
+    "등록사항정정": r"등록사항의?정정|경계정정|경계.{0,12}(?:정정|바로잡|틀렸)|면적을?정정|등록사항을?바로잡",
+    "등록전환": r"등록전환|임야대장.{0,10}토지대장",
+    "신규등록": r"신규등록|새로등록|미등록토지",
+}
+INTENTS = {
+    "첨부서류": r"첨부서류|구비서류|제출서류|서류|준비물",
+    "신청기한": r"신청기한|신청기간|신청.{0,5}언제|언제까지|며칠이내|몇일이내",
+    "수수료": r"수수료|비용|측량비",
+    "처리기간": r"처리기간|소요기간|며칠걸|얼마나걸|몇일걸",
+    "처리절차": r"처리절차|신청절차|절차|진행순서|처리순서|신청방법|어디에신청",
+    "의의": r"뜻|정의|(?:이란|란)?(?:무엇인가요|뭐예요|뭔가요|의미인가요)$",
+}
+FEES = {
+    "신규등록": "신규등록하는 1필지당 1,400원", "등록전환": "등록전환하는 1필지당 1,400원",
+    "분할": "분할 후의 1필지당 1,400원", "합병": "합병 전의 1필지당 1,000원",
+    "지목변경": "지목변경하는 1필지당 1,000원", "등록사항정정": "등록사항정정 무료",
+    "축척변경": "축척변경하는 1필지당 1,400원", "바다로된토지": "바다로 된 토지 등록말소 무료",
+}
+ALIASES = {
+    "지목변경": ("지목바꾸기",), "근저당": ("담보대출", "근저당권"),
+    "맹지": ("도로에접하지", "길이없는"), "소유자": ("명의자", "땅주인"),
+    "건축물": ("건물",), "준공": ("공사완료",), "공유": ("공동명의",),
+    "농업생산기반정비사업": ("경지정리",), "지번": ("번지",),
+    "등기사항증명서": ("등기부등본",), "신청기한": ("언제까지",),
+    "첨부서류": ("구비서류", "준비물", "필요서류"),
+}
+STOP = set("이 그 이때 그럼 그러면 그렇다면 여기 해당 해당하는 관련 관련된 경우 경우에는 경우에도 가능 가능할 가능한 가능한가 불가능 여부 여부를 판단 문의 질문 설명 기준 상황 사실 대상 대상인 토지 필지 신청 어떻게 무엇 어떤 어떤가요 어떻게되나요 궁금합니다 알려주세요 알려줘 해주세요 가능한가요 가능한지 있나요 있는 없는 있습니다 하나요 되나요 되나 되는지 있으면 있으면요 있어요 있습니다 있을 때 때의 하나 둘 두 한 때에는 대한 대해 대하여 하는 하는지 해야 할수 있습니까 수있는 바랍니다 좀 또는 그리고 아니라 있어도 인데요 이것 경우는".split())
+ENDINGS = sorted("으로부터 에서부터 에게서 으로서는 에서는 이라도 이라면 이면 이고 인데요 인데 라면 에게는 에서 로서 으로 부터 까지 에게 이나 이라도 인가요 하나요 인지도 일까요 인지 하는지 은 는 이 가 을 를 의 에 와 과 도 만 로".split(), key=len, reverse=True)
+
+
+def compact(text):
+    return re.sub(r"[^0-9a-z가-힣]", "", unicodedata.normalize("NFKC", text).lower())
+
+
+def topics(text):
+    matches = [(match.start(), topic) for topic in CHAPTERS
+               if (match := re.search(TOPIC_PATTERNS.get(topic, topic), text))]
+    result = [topic for _, topic in sorted(matches)]
+    if len(result) > 1 and "토지이동" in result:
+        result.remove("토지이동")
+    return result
+
+
+def terms_for(question):
+    value = compact(question)
+    terms = dict.fromkeys(topics(value))
+    for key, alternatives in ALIASES.items():
+        if key in value or any(a in value for a in alternatives):
+            terms[key] = None
+    for word in re.findall(r"[가-힣A-Za-z0-9]+", question.lower()):
+        if word in STOP:
+            continue
+        for ending in ENDINGS:
+            if word.endswith(ending) and len(word) - len(ending) >= 2:
+                word = word[:-len(ending)]
+                break
+        if len(word) > 1 and word not in STOP and not re.search(r"(나요|까요|주세요|습니다|할수|되는데)$", word):
+            terms[word] = None
+    for name, pattern in INTENTS.items():
+        if re.search(pattern, value):
+            terms[name] = None
+    return list(terms)[:36]
+
+
+def contextualize(question, history):
+    """Carry a prior topic into elliptical follow-ups, stop at a topic change."""
+    value = compact(question)
+    current = topics(value)
+    correction = re.search(r"^(내용정정|정정합|정정할|아까|사실은|말씀드린)", value)
+    continuation = re.search(r"^(그럼|그러면|그경우|이경우|위사례|그렇다면|그때|이때|거기서)|[은는]요$|[인한됐]데요$|으면요$|라면요$|같으면|다르면|그서류|(?:금융기관|은행).{0,7}동의", value)
+    intent_only = any(re.search(pattern, value) for pattern in INTENTS.values())
+    if current or not history or not (continuation or correction or intent_only):
+        return question
+    for previous in reversed(history[-6:]):
+        prior = previous["question"]
+        if topics(compact(prior)):
+            # A new procedural question needs the transaction, not the old intent.
+            if intent_only or correction or not re.search(r"^(그럼|그러면|그경우|이경우|위사례|그렇다면|그때|이때|거기서)|원고|피고|단독|(?:금융기관|은행)", value):
+                return " ".join(topics(compact(prior))) + " " + question
+            return prior + " " + question
+    return question
+
+
+@dataclass
+class Entry:
+    data: dict
+    doc: str
+    title: str
+    context: str
+    full: str
+
+
+def clip(text, terms, limit):
+    """Quote a contiguous window; use ellipses wherever text was omitted."""
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    starts = [0] + [m.end() for m in re.finditer(r"\n+|(?<=[.。])\s+", text)]
+    def weight(start):
+        block = compact(text[start:start + limit])
+        return sum(min(len(t), 6) for t in terms if t in block)
+    viable = [s for s in starts if s < len(text) - limit // 2]
+    start = max(viable, key=weight)
+    end = start + limit
+    if end < len(text):
+        boundaries = [x for x in starts if start + limit * .55 < x <= end]
+        end = max(boundaries) if boundaries else end
+    return ("… " if start else "") + text[start:end].strip() + (" …" if end < len(text) else "")
+
+
+class Library:
+    def __init__(self, directory=ROOT / "data"):
+        self.entries = []
+        self.by_id = {}
+        self.by_page = {}
+        for doc in DOCUMENTS:
+            rows = json.loads((directory / (doc + ".json")).read_text(encoding="utf-8-sig"))
+            for row in rows:
+                title = compact(row["title"])
+                entry = Entry(row, doc, title, compact(row.get("section", "")),
+                              compact(row["body"] + " " + row.get("answer", "")))
+                self.entries.append(entry)
+                self.by_id[row["id"]] = entry
+                if doc == "handbook":
+                    for page in range(row["page"], row["end_page"] + 1):
+                        self.by_page.setdefault(page, []).append(entry)
+
+    def status(self):
+        counts = Counter(e.doc for e in self.entries)
+        return {"records": len(self.entries), "documents": [
+            {"id": k, "title": v[0], "pages": v[1], "records": counts[k]} for k, v in DOCUMENTS.items()]}
+
+    def reference(self, locator):
+        if isinstance(locator, str):
+            return self.by_id.get(locator)
+        page, section = locator
+        items = self.by_page.get(page, ())
+        pattern = r"(?<![\d.])" + re.escape(section) + r"(?![\d.])"
+        return next((e for e in items if re.search(pattern, e.data["title"])), None) or next(
+            (e for e in items if re.search(pattern, e.data.get("section", ""))), None)
+
+    def search(self, question, limit=6):
+        terms = terms_for(question)
+        focus = topics(compact(question))
+        scores = [0.0] * len(self.entries)
+        hits = [set() for _ in scores]
+        for term in terms:
+            found = []
+            for i, e in enumerate(self.entries):
+                coefficient = (6 if term in e.title else 0) + (1.7 if term in e.context else 0)
+                if term in e.full:
+                    coefficient += 1
+                if coefficient:
+                    found.append((i, coefficient))
+            idf = math.log(1 + len(scores) / (len(found) + 1))
+            for i, coefficient in found:
+                scores[i] += coefficient * idf
+                hits[i].add(term)
+        q = compact(question)
+        ranked = []
+        for i, e in enumerate(self.entries):
+            if not hits[i] or e.data.get("superseded_by"):
+                continue
+            if focus:
+                section_focus = any(t in e.context for t in focus)
+                title_focus = any(t in e.title for t in focus)
+                scores[i] *= 1.65 if section_focus else 1.2 if title_focus else .7
+            if len(e.title) >= 7 and (e.title in q or (len(q) >= 7 and q in e.title)):
+                scores[i] += 25
+            if e.data["kind"] == "서식 원문" and "서식" not in q:
+                scores[i] *= .3
+            coverage = len(hits[i]) / max(1, len(terms))
+            ranked.append((scores[i] * (.4 + coverage), coverage, e))
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        return ranked[:limit]
+
+    @staticmethod
+    def source(entry, terms):
+        row = entry.data
+        text = row.get("answer") or row["body"]
+        excerpt = clip(text, terms, 1000)
+        if row.get("answer") and row["body"] and entry.doc == "cases" and row["kind"] == "질의회신":
+            excerpt = "질의 요지\n" + clip(row["body"], terms, 400) + "\n\n회신 발췌\n" + excerpt
+        if row.get("layout_sensitive"):
+            excerpt = "표·도식은 PDF 원문의 배치로 확인하세요.\n\n" + excerpt
+        return {**{f: row.get(f, "") for f in ("id", "title", "section", "page", "end_page", "printed", "kind")},
+                "doc": entry.doc, "excerpt": excerpt,
+                "url": f"/pdf/{entry.doc}#page={row['page']}"}
+
+    def ask(self, question, history=()):
+        effective = contextualize(question, history)
+        q = compact(effective)
+        focus = topics(q)
+        tokens = terms_for(effective)
+        intent = next((i for i, p in INTENTS.items() if re.search(p, compact(question))), "")
+        current_law = re.search(r"현행|최신|개정후|지금도|현재법|오늘기준|지금기준|현재기준|올해|요즘|(?:202[3-9]|20[3-9]\d)년", q)
+        def result(status, answer, refs=(), checks=()):
+            refs = list({e.data["id"]: e for e in refs if e is not None}.values())
+            notes = [n for n in checks if n]
+            if current_law:
+                status = "insufficient"
+                answer = "질문하신 시점에 적용되는 법령과 조례는 이 두 자료만으로 확인할 수 없습니다." + (
+                    "\n\n2022년 자료에서 확인한 내용입니다.\n" + answer if refs else "")
+            if effective != question:
+                notes.insert(0, "앞선 질문에서 이어서 검토한 주제 · " + ", ".join(focus))
+            suggestions = []
+            if len(focus) == 1 and focus[0] in ("분할", "합병", "등록전환", "지목변경", "신규등록"):
+                suggestions = [f"{focus[0]} 신청에 필요한 서류는 무엇인가요?", f"{focus[0]}의 처리절차는 어떻게 되나요?"]
+                suggestions = [s for s in suggestions if not (intent and re.search(INTENTS[intent], compact(s)))]
+            return {"status": status, "answer": answer, "notes": notes, "followups": suggestions,
+                    "sources": [self.source(e, tokens) for e in refs]}
+
+        case_id = re.search(r"(?:사례(?:집)?\s*(?:번호)?\s*|case-)(\d{1,2}-\d{1,3})(?!\d)", question, re.I)
+        case_id = case_id or re.fullmatch(r"\s*(\d{1,2}-\d{1,3})\s*", question)
+        if case_id:
+            item = self.by_id.get("case-" + case_id[1])
+            if not item:
+                return result("insufficient", "해당 번호의 사례를 찾지 못했습니다. 사례집의 장 번호와 사례 번호를 확인해 주세요.")
+            correction = item.data.get("superseded_by")
+            if correction:
+                item = self.by_id[correction]
+            excerpt = item.data.get("answer")
+            notes = ["이 사례 이후 편람 제3장의 관련 규정에 2020년 개정 내용이 반영되었습니다. 두 시점의 내용을 비교하세요."] if item.data["id"] == "case-2-27" else []
+            refs = [item, self.reference((47, "3.2"))] if notes else [item]
+            return result("matched" if excerpt else "related",
+                          ("정정된 후속 회신을 적용했습니다.\n\n" if correction else "") +
+                          ("사례집의 회신입니다.\n\n" + clip(excerpt, tokens, 2200) if excerpt else
+                           "이 항목의 질의 및 처리 맥락은 아래 원문에서 확인할 수 있습니다."), refs, notes)
+
+        if re.search(r"(?:회사|법인|기업|주식회사).{0,5}합병|(?:회사|법인|기업)간합병|흡수합병", q) and not re.search(r"토지|필지|지목|지번|등기원인", q):
+            return result("insufficient", "두 자료의 합병은 토지의 필지를 합하는 업무를 다룹니다. 회사 합병 절차는 이 자료의 범위를 벗어납니다.")
+
+        # Standard headings answer ordinary administrative questions. Specific
+        # case facts are ranked separately to avoid applying a generic deadline.
+        guide_matches = [g for g in GUIDES if g.topic in focus and re.search(g.cues, q)]
+        if "분할" in focus and "지목변경" in focus and re.search(r"일부|부분", q):
+            refs = [self.reference((66, "4.3.2")), self.reference((69, "4.4.3"))]
+            if not intent or intent == "첨부서류":
+                answer = ("한 필지의 일부가 형질변경 등으로 용도가 달라져 분할이 필요한 경우, "
+                          "편람은 분할을 신청할 때 지목변경 신청서를 함께 제출하도록 안내합니다. "
+                          "분할 허가 대상이면 허가서 사본도 필요합니다.")
+                if intent == "첨부서류":
+                    extras, item = self.procedure("지목변경", intent, tokens)
+                    refs.append(item)
+                    answer += "\n\n지목변경 첨부서류\n" + extras
+                return result("matched", answer, refs,
+                              ["용도 변경된 범위, 인허가 및 준공 여부, 주된 용도에 포함되는 부분인지 확인하세요."])
+        if intent == "수수료":
+            survey_fee = re.search(r"측량.{0,5}(?:수수료|비용)|지적측량|한국국토정보공사", q)
+            if survey_fee:
+                ranked = self.search(effective + " 지적측량수수료")
+                return result("related" if ranked else "insufficient",
+                              "지적측량 수수료는 작업 종류와 대상 필지 등 산정 조건이 필요합니다. "
+                              "관련 사례에서 산정 방식을 확인하고, 실제 금액은 신청 시점의 수수료 기준으로 계산해야 합니다.",
+                              [e for _, _, e in ranked[:3]],
+                              ["의뢰할 측량 종목과 소재지, 필지 수, 면적을 확인하세요."])
+            fees = [FEES[t] for t in focus if t in FEES]
+            if fees:
+                return result("matched", "2022년 편람에 실린 지적공부정리 신청 수수료입니다.\n\n" +
+                              "\n".join(f"• {fee}" for fee in fees) +
+                              "\n\n분할·등록전환 등에 필요한 지적측량 수수료는 별도입니다.", [self.reference((16, "1.7"))],
+                              ["감면·면제 사유와 현재 적용 금액은 신청 전에 확인하세요."])
+        if focus and intent and intent != "수수료" and not (intent == "의의" and guide_matches):
+            procedural = [self.procedure(t, intent, tokens) for t in focus]
+            procedural = [(t, response) for t, response in zip(focus, procedural) if response is not None]
+            if procedural:
+                refs = [response[1] for _, response in procedural]
+                answers = [f"{t} · {intent}\n{response[0]}" for t, response in procedural]
+                if intent == "첨부서류":
+                    for guide in guide_matches:
+                        guide_sources = [self.reference(loc) for loc in guide.references]
+                        if all(guide_sources):
+                            answers.append(guide.answer)
+                            refs.extend(guide_sources)
+                return result("matched", "\n\n".join(answers), refs, [g.check for g in guide_matches[:1]])
+
+        if guide_matches:
+            refs, answers, checks = [], [], []
+            for guide in guide_matches:
+                source = [self.reference(loc) for loc in guide.references]
+                if not all(source):
+                    continue
+                refs.extend(source)
+                answers.append(guide.answer)
+                checks.append(guide.check)
+            if answers:
+                return result("matched", "\n\n".join(answers), refs, checks)
+
+        broad = len(focus) == 1 and (
+            not (set(tokens) - {focus[0], "토지" + focus[0], "토지이동", "토지이동업무"}) or
+            re.fullmatch(r"(?:토지)?"+re.escape(focus[0])+r"(?:가능여부|가능한가요|할수있나요|가능할까요|조건|요건|가능조건|이가능한가요|신청가능한가요|할수있는지|이가능할까요)(?:이?뭐(?:야|예요)|은무엇인가요)?", q) or
+            (focus[0] == "합병" and re.search(r"뭐.?가?같아야|무엇이같아야|어떤조건", q)) or
+            (focus[0] == "분할" and re.fullmatch(r"(?:땅을?)?(?:둘로|두개로)?쪼[개갤].{0,8}", q)))
+        if broad and focus[0] == "분할":
+            return result("related", "분할 목적과 대상 토지의 조건이 필요합니다. 편람은 매매 등 소유자의 필요, 불합리한 지상경계의 시정, 일부 용도 변경에 따른 분할 등을 구분합니다. 용도지역, 건축물 유무, 분할 후 면적에 따라 허가와 분할 제한을 함께 검토합니다.",
+                          [self.reference(x) for x in [(66, "4.3.1"), (67, "4.3.4"), (71, "4.6")]],
+                          ["분할 목적, 용도지역, 건축물 유무, 분할 전후 면적을 알려주세요."])
+        if broad and focus[0] == "합병":
+            return result("related", "두 필지의 조건을 대조해야 합니다. 편람은 지번부여지역·지목·소유자, 연접 여부, 축척, 공유지분, 등기된 권리 등을 합병 제한의 판단 기준으로 제시합니다.",
+                          [self.reference((129, "5.4")), self.reference((128, "5.2"))],
+                          ["두 필지의 지목·소유자·공유지분이 같은지, 경계를 맞대는지, 각 필지에 어떤 등기가 있는지 알려주세요."])
+
+        ranked = self.search(effective)
+        if not ranked or ranked[0][0] < 10 or ranked[0][1] < .27:
+            return result("insufficient", "두 자료에서 질문에 대응하는 근거를 찾지 못했습니다. 검토하려는 토지이동 종류와 판단이 필요한 사실을 함께 적어 주세요.")
+        score, coverage, best = ranked[0]
+        selected = [best] + [e for s, _, e in ranked[1:] if s >= score * .55][:2]
+        row = best.data
+        if not broad and row.get("answer") and score >= 24 and coverage >= .55:
+            label = "관련 " + row["kind"]
+            return result("related", f"{label} · {row['title']}\n\n이 자료의 조건이 질문과 일치하는지 아래 근거에서 확인하세요.", selected)
+        if row["kind"] == "서식 원문" or row.get("image_only"):
+            return result("related", "관련 서식은 이미지로 수록돼 있습니다. 아래 PDF 원문에서 항목과 작성 방법을 확인하세요.", selected)
+        if best.doc == "handbook" and coverage >= .5 and row["kind"] == "업무편람" and not row.get("layout_sensitive"):
+            return result("related", "질문과 관련된 편람 본문입니다.\n\n" + clip(row["body"], tokens, 1000), selected,
+                          ["구체적인 토지의 조건에 적용하려면 해당 절의 요건과 예외를 함께 확인하세요."])
+        return result("related", "관련 항목을 찾았지만 질문의 조건에 그대로 적용할 수 있는 결론은 확인되지 않았습니다. 아래 자료에서 대상 토지와 신청 사유가 일치하는지 살펴보세요.", selected)
+
+    def procedure(self, topic, intent, tokens):
+        if intent == "처리절차" and topic in PROCEDURES:
+            text, locator = PROCEDURES[topic]
+            return text, self.reference(locator)
+        if intent == "처리기간" and topic in PROCESSING_TIMES:
+            text, locator = PROCESSING_TIMES[topic]
+            return (text + "로 안내합니다. 토지표시변경등기가 필요한 경우에는 지체 없이 등기를 촉탁하며, "
+                    "등기완료 통지서를 접수한 날부터 15일 이내에 지적정리를 통지합니다. "
+                    "등기가 필요 없는 경우 지적공부 등록일부터 7일 이내에 통지합니다."), self.reference(locator)
+        chapter = str(CHAPTERS[topic]) + "."
+        needle = "신청방법" if topic == "합병" and intent == "첨부서류" else intent
+        rows = [e for e in self.entries if e.doc == "handbook" and
+                e.data["title"].startswith(chapter) and e.title.endswith(needle)]
+        if not rows:
+            return None
+        item = min(rows, key=lambda e: (not bool(re.search(r"\d+\.\d+\.\d+", e.data["title"])), e.data["page"]))
+        if item.data.get("layout_sensitive"):
+            return "편람의 처리기간 표는 아래 원문을 열면 업무 단계별로 확인할 수 있습니다.", item
+        return clip(item.data["body"], tokens, 1500), item
