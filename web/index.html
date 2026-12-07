@@ -17,13 +17,12 @@
         <span class="parcel-mark" aria-hidden="true"><i></i><i></i><i></i></span>
         지적업무 자료실
       </div>
-      <span class="edition">2022년 자료 기준</span>
     </div>
   </header>
   <main class="shell">
     <div class="intro">
       <h1>토지이동 질의</h1>
-      <p>궁금한 업무나 토지의 상황을 문장 또는 키워드로 입력하면 관련 기준과 질의회신을 찾아드립니다.</p>
+      <p>문장이나 키워드로 질문하면 현행 법령과 2022년 사례집·편람의 관련 근거를 찾아드립니다.</p>
     </div>
     <div class="layout">
       <div class="workspace">
@@ -34,6 +33,11 @@
           </div>
           <form id="ask-form" class="composer">
             <textarea id="question" name="question" rows="3" maxlength="2000" required aria-describedby="input-help" placeholder="예) 맹지 분할"></textarea>
+            <div class="jurisdiction">
+              <label for="jurisdiction">소재지 시·군·구 <span>선택</span></label>
+              <input id="jurisdiction" name="jurisdiction" type="text" maxlength="60" aria-describedby="jurisdiction-help" placeholder="예) 전북특별자치도 부안군">
+              <p id="jurisdiction-help">관할 조례를 확인하려면 시·도와 시·군·구를 입력하세요.</p>
+            </div>
             <div class="composer-bottom">
               <span id="input-help" class="shortcut"><kbd>Ctrl</kbd> + <kbd>Enter</kbd>로 질문</span>
               <button type="submit" id="submit" class="primary">질문하기 <span aria-hidden="true">↗</span></button>
@@ -48,6 +52,7 @@
             <button type="button" class="example"><span class="topic">토지분할</span><span class="example-text">맹지 분할</span><span class="go" aria-hidden="true">↗</span></button>
             <button type="button" class="example"><span class="topic">토지합병</span><span class="example-text">근저당 은행 동의</span><span class="go" aria-hidden="true">↗</span></button>
             <button type="button" class="example"><span class="topic">지목변경</span><span class="example-text">지목변경 서류</span><span class="go" aria-hidden="true">↗</span></button>
+            <button type="button" class="example" id="ancestor-example" hidden><span class="topic">조상땅찾기</span><span class="example-text">조상땅찾기 구비서류</span><span class="go" aria-hidden="true">↗</span></button>
           </div>
         </section>
         <section id="latest" class="latest" aria-label="최근 답변" hidden></section>
@@ -62,7 +67,7 @@
           <div id="documents" class="documents" aria-live="polite"><p class="library-state">자료 목록을 불러오는 중입니다.</p></div>
           <div class="scope">
             <h3>답변의 적용 시점</h3>
-            <p>수록 당시의 기준과 사례를 제시합니다. 현재 업무에 적용할 때는 최신 법령과 관할 기관의 기준을 확인하세요.</p>
+            <p>현행 법령은 조회일과 시행일을 표시합니다. 사례집과 편람은 2022년 발간 자료입니다.</p>
             <a class="law-link" href="https://www.law.go.kr/" target="_blank" rel="noopener noreferrer">국가법령정보센터 ↗</a>
           </div>
         </div>

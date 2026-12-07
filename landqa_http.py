@@ -4,6 +4,7 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler
 
 from landqa import Library
+from law_review import review_law
 
 BAD_QUESTION = "질문은 1~2,000자로 입력해 주세요."
 
@@ -17,12 +18,21 @@ def read_question(headers, stream):
         raise ValueError
     question = obj["question"].strip()
     history = obj.get("history", [])
+    jurisdiction = obj.get("jurisdiction", "")
     if not 0 < len(question) <= 2000 or not isinstance(history, list) or len(history) > 6:
         raise ValueError
     if any(not isinstance(h, dict) or not isinstance(h.get("question"), str)
            or len(h["question"]) > 2000 for h in history):
         raise ValueError
-    return question, history
+    if not isinstance(jurisdiction, str) or len(jurisdiction) > 60:
+        raise ValueError
+    return question, history, jurisdiction.strip()
+
+
+def answer_question(library, question, history=(), jurisdiction=""):
+    answer = library.ask(question, history)
+    answer["legal"] = review_law(question, history, jurisdiction)
+    return answer
 
 
 class JsonHandler(BaseHTTPRequestHandler):
@@ -44,10 +54,10 @@ class JsonHandler(BaseHTTPRequestHandler):
 
     def send_answer(self, library, originals):
         try:
-            question, history = read_question(self.headers, self.rfile)
+            question, history, jurisdiction = read_question(self.headers, self.rfile)
         except (ValueError, RecursionError):
             return self.send_json({"error": BAD_QUESTION}, 400)
-        answer = library.ask(question, history)
+        answer = answer_question(library, question, history, jurisdiction)
         for source in answer["sources"]:
             if source["doc"] not in originals:
                 source["url"] = ""

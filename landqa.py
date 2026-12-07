@@ -1,4 +1,4 @@
-"""Local, extractive Korean Q&A over the two 2022 cadastral publications."""
+"""Extractive Korean Q&A over the land administration references."""
 import json
 import math
 import re
@@ -14,6 +14,44 @@ DOCUMENTS = {
     "cases": ("2022 지적업무 사례집", 873),
     "handbook": ("2022 토지이동업무편람", 921),
 }
+ANCESTOR_DOC = "ancestor"
+ANCESTOR_TOPIC = "조상땅찾기"
+ANCESTOR_CUES = (
+    r"조상(?:의)?땅찾기?|안심상속(?:원스톱)?|내(?:토지|땅)찾기"
+    r"|(?:사망(?:자|한|하신|신고|했|하였)|피상속인|상속인|조상|돌아가신)"
+    r".{0,20}(?:(?:토지|땅)(?:소유현황|이있는지|을?찾|정보|.{0,5}조회|.{0,5}확인))"
+)
+ANCESTOR_ALIASES = {
+    "신청자격": ("신청대상", "누가신청", "신청할수있", "상속순위", "신청권", "조회자격", "대습상속"),
+    "구비서류": ("첨부서류", "필요서류", "서류", "준비물", "제출서류", "지참"),
+    "신청방법": ("신청절차", "처리절차", "신청방법", "신청접수", "접수처", "어디에신청"),
+    "온라인": ("인터넷", "비대면", "온라인", "kgeo", "정부24"),
+    "대리신청": ("대리인", "위임", "대리접수"),
+    "등록번호없음": ("주민등록번호가없", "주민번호가없", "주민번호없", "이름만", "성명만", "등록번호모르"),
+    "신청기한": ("신청기간", "신청기한", "언제까지"),
+    "처리기간": ("소요기간", "처리기간", "며칠걸"),
+    "수수료": ("신청비용", "얼마", "무료"),
+}
+# Exact application variants take precedence over similarly worded Q&A cases.
+ANCESTOR_REFERENCES = (
+    (r"(?:사망일(?:자)?(?:가|이)?(?:미기재|없)|제적등본정정)", "ancestor-faq-43"),
+    (r"대습상속", "ancestor-faq-18"),
+    (r"(?:위임장|대리인).{0,8}(?:서식|양식)|(?:서식|양식).{0,8}위임장", "ancestor-form-proxy"),
+    (r"(?=.*(?:온라인|인터넷))(?=.*(?:신청서|서식|양식))(?=.*(?:서식|양식))", "ancestor-form-online"),
+    (r"신청서.{0,8}(?:서식|양식)|(?:서식|양식).{0,8}신청서", "ancestor-form-application"),
+    (r"(?=.*내(?:토지|땅)찾기)(?=.*미성년)", "ancestor-faq-45"),
+    (r"내(?:토지|땅)찾기(?:$|방법|절차|신청|는|를|란|뜻)", "ancestor-self-service"),
+    (r"(?=.*안심상속)(?=.*(?:처리기간|소요기간|며칠|얼마나걸))", "ancestor-one-stop-period"),
+    (r"안심상속", "ancestor-one-stop"),
+    (r"2008년?(?:이전|전)", "ancestor-documents"),
+    (r"(?:주민등록번호|주민번호|등록번호)(?:가|를|는|이)?(?:없|모르)|(?:성명|이름)만", "ancestor-name-search"),
+    (r"(?:주민등록번호|주민번호|등록번호)(?:가|를|는|이)?(?:있|알고)", "ancestor-registration-number"),
+    (r"등기부.{0,9}(?:없|조회(?:가)?안|안나오)|토지대장지번.{0,9}등기부", "ancestor-faq-53"),
+    (r"(?:조회결과|검색결과)(?:가|에)?(?:없|누락|안나오)", "ancestor-result"),
+    (r"친권자|법정대리인|미성년자대신", "ancestor-family-proxy"),
+    (r"미성년자.{0,6}신청", "ancestor-rejection"),
+    (r"^(?:돌아가신|사망(?:한|하신)).{1,14}?(?:명의)?(?:토지|땅)(?:소유현황|을)?(?:찾(?:고싶어요|기)?|조회|확인)(?:해요|하려고요|가요)?$", "ancestor-eligibility"),
+)
 CHAPTERS = {
     "토지이동": 1, "신규등록": 2, "등록전환": 3, "분할": 4, "합병": 5,
     "지목변경": 6, "등록사항정정": 7, "도시개발사업": 8, "축척변경": 9,
@@ -21,6 +59,7 @@ CHAPTERS = {
     "바다로된토지": 13, "토지소유자정리": 14, "비법인등록번호": 15,
 }
 TOPIC_PATTERNS = {
+    ANCESTOR_TOPIC: ANCESTOR_CUES,
     "합병": r"합병|합필|필지.{0,5}합치|땅.{0,4}합치|필지.{0,4}합칠|땅.{0,4}합칠",
     "분할": r"분할|분필|필지.{0,5}나[누눌눠]|땅.{0,7}나[누눌눠]|쪼[개갤갰]|(?:경지정리|농지).{0,18}나[누눌눠]",
     "지목변경": r"지목변경|지목을?.{0,7}(?:바[꾸꿀꿔]|변경)|농지.{0,3}대지로|(?:논을?밭|밭을?논)(?:으로)?바[꾸꿀꿔]",
@@ -77,7 +116,7 @@ def compact(text):
 
 
 def topics(text):
-    matches = [(match.start(), topic) for topic in CHAPTERS
+    matches = [(match.start(), topic) for topic in (*CHAPTERS, ANCESTOR_TOPIC)
                if (match := re.search(TOPIC_PATTERNS.get(topic, topic), text))]
     result = [topic for _, topic in sorted(matches)]
     if len(result) > 1 and "토지이동" in result:
@@ -103,6 +142,10 @@ def terms_for(question):
     for key, alternatives in ALIASES.items():
         if key in value or any(a in value for a in alternatives):
             terms[key] = None
+    if ANCESTOR_TOPIC in terms:
+        for key, alternatives in ANCESTOR_ALIASES.items():
+            if key in value or any(alias in value for alias in alternatives):
+                terms[key] = None
     for word in re.findall(r"[가-힣A-Za-z0-9]+", question.lower()):
         if word in STOP:
             continue
@@ -136,6 +179,10 @@ def contextualize(question, history):
         if implied and not (continuation and set(implied) == set(previous_topics)):
             return question
         known_condition = any(guide.topic in previous_topics and re.search(guide.cues, value) for guide in GUIDES)
+        if ANCESTOR_TOPIC in previous_topics:
+            known_condition = known_condition or any(
+                key in value or any(alias in value for alias in aliases)
+                for key, aliases in ANCESTOR_ALIASES.items())
         if not (continuation or correction or intent_only or known_condition or value == "기간"):
             return question
         keep_previous_facts = continuation and not (intent_only or correction) and re.search(
@@ -152,6 +199,32 @@ class Entry:
     title: str
     context: str
     full: str
+    keywords: tuple = ()
+
+
+def load_ancestor_index(path):
+    index = json.loads(path.read_text(encoding="utf-8-sig"))
+    if (not isinstance(index, dict) or not isinstance(index.get("title"), str)
+            or not index["title"].strip() or type(index.get("pages")) is not int or index["pages"] < 1
+            or not isinstance(index.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", index["sha256"], re.I)
+            or not isinstance(index.get("source_path", ""), str)
+            or not isinstance(index.get("records"), list) or not index["records"]):
+        raise ValueError("조상땅찾기 매뉴얼 색인 형식")
+    ids = set()
+    for row in index["records"]:
+        if (not isinstance(row, dict)
+                or not isinstance(row.get("id"), str) or not row["id"].startswith("ancestor-") or row["id"] in ids
+                or not isinstance(row.get("title"), str) or not row["title"].strip()
+                or not isinstance(row.get("body"), str)
+                or not isinstance(row.get("answer", ""), str)
+                or not isinstance(row.get("section", ""), str)
+                or type(row.get("page")) is not int or type(row.get("end_page")) is not int
+                or not 1 <= row["page"] <= row["end_page"] <= index["pages"]
+                or not isinstance(row.get("keywords", []), list)
+                or not all(isinstance(keyword, str) for keyword in row.get("keywords", []))):
+            raise ValueError("조상땅찾기 매뉴얼 항목 형식")
+        ids.add(row["id"])
+    return index
 
 
 def clip(text, terms, limit):
@@ -173,26 +246,43 @@ def clip(text, terms, limit):
 
 
 class Library:
-    def __init__(self, directory=ROOT / "data"):
+    def __init__(self, directory=ROOT / "data", *, ancestor_index=None):
         self.entries = []
         self.by_id = {}
         self.by_page = {}
+        self.documents = DOCUMENTS.copy()
+        self.ancestor_manifest = None
+        self.ancestor_index_invalid = False
         for doc in DOCUMENTS:
             rows = json.loads((directory / (doc + ".json")).read_text(encoding="utf-8-sig"))
-            for row in rows:
-                title = compact(row["title"])
-                entry = Entry(row, doc, title, compact(row.get("section", "")),
-                              compact(row["body"] + " " + row.get("answer", "")))
-                self.entries.append(entry)
-                self.by_id[row["id"]] = entry
-                if doc == "handbook":
-                    for page in range(row["page"], row["end_page"] + 1):
-                        self.by_page.setdefault(page, []).append(entry)
+            self.add_entries(doc, rows)
+        if ancestor_index is not None:
+            try:
+                self.ancestor_manifest = load_ancestor_index(ancestor_index)
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError):
+                self.ancestor_index_invalid = True
+            if self.ancestor_manifest:
+                item = self.ancestor_manifest
+                self.documents[ANCESTOR_DOC] = (item["title"], item["pages"])
+                self.add_entries(ANCESTOR_DOC, item["records"])
+
+    def add_entries(self, doc, rows):
+        for row in rows:
+            keywords = tuple(compact(value) for value in row.get("keywords", []) if compact(value))
+            entry = Entry(row, doc, compact(row["title"]), compact(row.get("section", "")),
+                          compact(row["body"] + " " + row.get("answer", "")), keywords)
+            self.entries.append(entry)
+            self.by_id[row["id"]] = entry
+            if doc == "handbook":
+                for page in range(row["page"], row["end_page"] + 1):
+                    self.by_page.setdefault(page, []).append(entry)
 
     def status(self):
         counts = Counter(e.doc for e in self.entries)
         return {"records": len(self.entries), "documents": [
-            {"id": k, "title": v[0], "pages": v[1], "records": counts[k]} for k, v in DOCUMENTS.items()]}
+            {"id": k, "title": v[0], "pages": v[1], "records": counts[k]} for k, v in self.documents.items()]}
 
     def reference(self, locator):
         if isinstance(locator, str):
@@ -206,12 +296,20 @@ class Library:
     def search(self, question, limit=6):
         terms = terms_for(question)
         focus = topics(compact(question))
-        scores = [0.0] * len(self.entries)
+        ancestor = ANCESTOR_TOPIC in focus
+        entries = [entry for entry in self.entries if (entry.doc == ANCESTOR_DOC) == ancestor]
+        if ancestor:
+            terms = [term for term in terms if term != ANCESTOR_TOPIC]
+            if not terms:
+                return [(0, 0, entry) for entry in entries[:limit]]
+        scores = [0.0] * len(entries)
         hits = [set() for _ in scores]
         for term in terms:
             found = []
-            for i, e in enumerate(self.entries):
+            for i, e in enumerate(entries):
                 coefficient = (6 if term in e.title else 0) + (1.7 if term in e.context else 0)
+                if term in e.keywords:
+                    coefficient += 5
                 if term in e.full:
                     coefficient += 1
                 if coefficient:
@@ -221,8 +319,13 @@ class Library:
                 scores[i] += coefficient * idf
                 hits[i].add(term)
         q = compact(question)
+        preferred = next((id for pattern, id in ANCESTOR_REFERENCES
+                          if ancestor and id in self.by_id and re.search(pattern, q)), None)
         ranked = []
-        for i, e in enumerate(self.entries):
+        for i, e in enumerate(entries):
+            if e.data["id"] == preferred:
+                ranked.append((float("inf"), 1, e))
+                continue
             if not hits[i] or e.data.get("superseded_by"):
                 continue
             if focus:
@@ -237,6 +340,39 @@ class Library:
             ranked.append((scores[i] * (.4 + coverage), coverage, e))
         ranked.sort(key=lambda item: item[0], reverse=True)
         return ranked[:limit]
+
+    def ask_ancestor(self, question, notes):
+        followups = [f"{ANCESTOR_TOPIC} {detail}" for detail in ("신청 자격", "구비서류", "온라인 신청", "접수 방법")]
+        result = {"topic": ANCESTOR_TOPIC, "status": "insufficient", "notes": notes,
+                  "sources": [], "followups": followups}
+        if not self.ancestor_manifest:
+            result["answer"] = ("매뉴얼 색인 파일을 읽을 수 없습니다. 매뉴얼을 다시 등록해 주세요."
+                                if self.ancestor_index_invalid else
+                                "조상땅찾기 업무 매뉴얼이 등록된 로컬 실행 환경에서 확인할 수 있습니다.")
+            result["followups"] = []
+            return result
+        notes.append("2022년 11월 매뉴얼 기준입니다. 실제 신청에 적용할 때는 현행 법령과 접수기관 안내를 확인하세요.")
+        terms = [term for term in terms_for(question) if term != ANCESTOR_TOPIC]
+        ranked = self.search(question, limit=4)
+        if not ranked:
+            result["answer"] = "매뉴얼에서 관련 항목을 찾지 못했습니다. 신청 자격, 구비서류, 접수 방법처럼 확인할 내용을 적어 주세요."
+            return result
+        top, coverage, first = ranked[0]
+        matches = [entry for score, _, entry in ranked if score >= top * .65][:3]
+        if first.data["id"] == "ancestor-name-search" and "ancestor-faq-56" in self.by_id:
+            matches = [first, self.by_id["ancestor-faq-56"]]
+        result["sources"] = [self.source(entry, terms) for entry in matches]
+        if not terms or coverage < .34:
+            result["status"] = "related"
+            result["answer"] = "확인이 필요한 업무를 선택하면 매뉴얼의 관련 부분과 원문 쪽수를 보여드립니다."
+            return result
+        row = first.data
+        answer = row.get("answer")
+        result["status"] = "matched" if answer else "related"
+        text = answer or row["body"]
+        result["answer"] = f"{row['title']}\n\n{clip(text, terms, 1600)}" if text.strip() else (
+            "관련 항목은 표 또는 이미지로 수록돼 있습니다. 아래 PDF 원문에서 확인해 주세요.")
+        return result
 
     @staticmethod
     def source(entry, terms):
@@ -256,6 +392,9 @@ class Library:
         effective = contextualize(question, history)
         q = keyword_view(effective)
         explicit = topics(q)
+        if ANCESTOR_TOPIC in explicit:
+            notes = ["앞선 질문에서 이어서 검토한 주제 · 조상땅찾기"] if effective != question else []
+            return self.ask_ancestor(effective, notes)
         inferred = inferred_topics(q) if not explicit else []
         focus = explicit or inferred
         search_question = " ".join(inferred + [effective])

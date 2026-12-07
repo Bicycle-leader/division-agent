@@ -11,10 +11,11 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from landqa import DOCUMENTS, ROOT, Library, terms_for
-from landqa_http import JsonHandler
+from landqa import ANCESTOR_DOC, DOCUMENTS, ROOT, Library, terms_for
+from landqa_http import JsonHandler, answer_question
 
 DEFAULT_SOURCE_DIR = Path(r"D:\수수료 사례 캡처")
+ANCESTOR_INDEX = ROOT / ".local-data" / "ancestor.json"
 HASHES = {
     "cases": "b0f103b78ae9228497fe43ffcb55f228bb429c2b295b94f96e0d6a075f90e299",
     "handbook": "52955d214516a072befd1e88ae0d13afc5e6f7b202f6ac33d7376fe36c9f2e36",
@@ -23,15 +24,25 @@ ASSETS = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/
           "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
 
 
-def source_files(folder):
+def source_files(folder, ancestor_manifest=None):
     verified = {}
-    for key, (title, _) in DOCUMENTS.items():
-        path = folder / (title + ".pdf")
+    candidates = [(key, folder / (title + ".pdf"), HASHES[key]) for key, (title, _) in DOCUMENTS.items()]
+    if ancestor_manifest:
+        raw_path = os.environ.get("LANDQA_ANCESTOR_PDF") or ancestor_manifest.get("source_path")
+        if raw_path:
+            path = Path(raw_path)
+            if not path.is_absolute():
+                path = ANCESTOR_INDEX.parent / path
+            candidates.append((ANCESTOR_DOC, path, ancestor_manifest["sha256"].lower()))
+    for key, path, expected in candidates:
         try:
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            digest = hashlib.sha256()
+            with path.open("rb") as source:
+                for block in iter(lambda: source.read(256 * 1024), b""):
+                    digest.update(block)
         except OSError:
             continue
-        if digest == HASHES[key]:
+        if digest.hexdigest() == expected:
             verified[key] = path
     return verified
 
@@ -57,10 +68,10 @@ def make_handler(library, originals):
                 for doc in state["documents"]:
                     doc["available"] = doc["id"] in originals
                 return self.send_json(state)
-            if path.startswith("/pdf/") and path[5:] in DOCUMENTS:
+            if path.startswith("/pdf/") and path[5:] in library.documents:
                 pdf = originals.get(path[5:])
                 if pdf is None or not pdf.is_file():
-                    return self.send_data(404, "원본 PDF를 찾지 못했거나 검색 자료와 판본이 다릅니다. 2022년 원본 두 권의 위치를 확인하고 프로그램을 다시 실행해 주세요.".encode(), "text/plain")
+                    return self.send_data(404, "원본 PDF를 찾지 못했거나 검색 자료와 판본이 다릅니다. 원본 파일 위치를 확인하고 프로그램을 다시 실행해 주세요.".encode(), "text/plain")
                 return self.send_pdf(pdf)
             self.send_json({"error": "요청한 경로가 없습니다."}, 404)
 
@@ -117,7 +128,7 @@ def make_handler(library, originals):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="토지이동 실무 질의 · 2022년 자료")
+    parser = argparse.ArgumentParser(description="토지이동과 지적 민원 실무 질의")
     commands = parser.add_subparsers(dest="action")
     serve = commands.add_parser("serve", help="로컬 질의 화면 열기")
     serve.add_argument("--port", type=int, default=0, help="0이면 사용 가능한 포트를 자동 선택")
@@ -126,17 +137,21 @@ def main():
     for cmd, help_text in [("ask", "질문과 근거 답변"), ("search", "원문 검색"), ("show", "항목 전문")]:
         sub = commands.add_parser(cmd, help=help_text)
         sub.add_argument("query", help="질문 또는 항목 ID")
-        if cmd == "search":
+        if cmd == "ask":
+            sub.add_argument("--jurisdiction", default="", help="소재 시·군·구 (예: 전북특별자치도 부안군)")
+        elif cmd == "search":
             sub.add_argument("--limit", type=int, default=6)
     commands.add_parser("status", help="수록 자료 및 항목 수")
     args = parser.parse_args()
-    library = Library()
+    library = Library(ancestor_index=ANCESTOR_INDEX)
     action = args.action or "serve"
     if action == "serve":
         folder = getattr(args, "source_dir", None) or Path(os.environ.get("LANDQA_SOURCE_DIR", DEFAULT_SOURCE_DIR))
-        originals = source_files(folder)
-        if len(originals) != len(DOCUMENTS):
+        originals = source_files(folder, library.ancestor_manifest)
+        if any(key not in originals for key in DOCUMENTS):
             print(f"원본 PDF 위치를 확인하세요 · {folder}\n색인에서 질문과 근거 발췌를 조회할 수 있습니다.", flush=True)
+        if library.ancestor_manifest and ANCESTOR_DOC not in originals:
+            print("조상땅찾기 매뉴얼의 원본 파일 위치나 판본을 확인하세요. 색인은 찾았습니다.", flush=True)
         handler = make_handler(library, originals)
         with ThreadingHTTPServer(("127.0.0.1", getattr(args, "port", 0)), handler) as server:
             url = f"http://127.0.0.1:{server.server_port}/"
@@ -149,7 +164,7 @@ def main():
                 pass
         return
     if action == "ask":
-        result = library.ask(args.query)
+        result = answer_question(library, args.query, jurisdiction=args.jurisdiction)
     elif action == "search":
         result = [library.source(e, terms_for(args.query)) for _, _, e in
                   library.search(args.query, limit=max(1, min(30, args.limit)))]
@@ -157,7 +172,7 @@ def main():
         e = library.by_id.get(args.query)
         if e is None:
             parser.exit(1, "해당 ID의 항목이 없습니다.\n")
-        result = dict(e.data, document=DOCUMENTS[e.doc][0])
+        result = dict(e.data, document=library.documents[e.doc][0])
     else:
         result = library.status()
     print(json.dumps(result, ensure_ascii=False, indent=2))

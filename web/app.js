@@ -3,6 +3,7 @@
 const byId = (id) => document.getElementById(id);
 const form = byId("ask-form");
 const input = byId("question");
+const jurisdictionInput = byId("jurisdiction");
 const initialPlaceholder = input.placeholder;
 const submit = byId("submit");
 const reset = byId("reset");
@@ -35,6 +36,20 @@ function pdfLink(value) {
   return "";
 }
 
+function officialLawLink(value) {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value);
+    const officialHost = url.hostname === "law.go.kr" || url.hostname.endsWith(".law.go.kr");
+    if (url.protocol === "https:" && officialHost && !url.username && !url.password && !url.port) {
+      return url.href;
+    }
+  } catch {
+    // Unavailable or malformed links still leave the quoted text visible.
+  }
+  return "";
+}
+
 function setLink(link, href) {
   link.href = href;
   link.target = "_blank";
@@ -50,6 +65,7 @@ async function loadDocuments() {
     const result = await response.json();
     if (!Array.isArray(result.documents)) throw new Error();
     byId("hosted-notice").hidden = result.mode !== "hosted";
+    byId("ancestor-example").hidden = !result.documents.some((doc) => doc.id === "ancestor");
     container.replaceChildren();
     byId("document-count").textContent = String(result.documents.length) + "권";
     if (!result.documents.length) {
@@ -112,7 +128,73 @@ function renderSource(source, index) {
   return box;
 }
 
-function renderAnswer(question, reply) {
+function renderLegalSource(source, index) {
+  const box = element("details", "source");
+  box.open = index === 0;
+  const title = [source.title, source.article].filter(Boolean).join(" ");
+  const summary = element("summary", "", title || "관련 조문");
+  const meta = [source.kind === "ordinance" ? "관할 조례" : "국가 법령"];
+  if (source.jurisdiction) meta.push(source.jurisdiction);
+  const effectiveLabel = source.effective_basis || "시행일";
+  meta.push(effectiveLabel + (source.effective_on ? " " + source.effective_on : " 미확인"));
+  summary.append(element("span", "source-meta", meta.join(" · ")));
+  box.append(summary);
+  if (source.relevance) box.append(element("p", "legal-relevance", source.relevance));
+  if (source.excerpt) box.append(element("blockquote", "", source.excerpt));
+  const url = officialLawLink(source.url);
+  if (url) {
+    const link = element("a", "source-link", "국가법령정보센터 원문 ↗");
+    setLink(link, url);
+    link.setAttribute("aria-label", (title || "관련 조문") + " 원문 열기 (새 창)");
+    box.append(link);
+  }
+  return box;
+}
+
+function renderLegal(legal) {
+  const block = element("section", "legal-result");
+  block.append(element("h3", "", "현행 법령 검토"));
+  const labels = {
+    verified: "공식 조회 완료",
+    partial: "일부 근거 확인",
+    unavailable: "공식 조회 결과 없음",
+    needs_scope: "추가 정보 필요",
+    not_applicable: "조회 대상 미확인"
+  };
+  const label = labels[legal.status] || labels.unavailable;
+  block.append(element("p", "legal-state", [label, legal.checked_on && "조회일 " + legal.checked_on].filter(Boolean).join(" · ")));
+  if (typeof legal.summary === "string" && legal.summary) {
+    block.append(element("p", "legal-summary", legal.summary));
+  }
+  if (Array.isArray(legal.notes)) {
+    for (const note of legal.notes) block.append(element("p", "legal-note", note));
+  }
+  const sources = Array.isArray(legal.sources) ? legal.sources.filter((source) => source && typeof source === "object") : [];
+  for (const [index, source] of sources.entries()) block.append(renderLegalSource(source, index));
+  const candidates = element("ul", "legal-links");
+  if (Array.isArray(legal.candidates)) {
+    for (const candidate of legal.candidates) {
+      const url = officialLawLink(candidate?.url);
+      if (!url || typeof candidate.label !== "string" || !candidate.label) continue;
+      const link = element("a", "source-link", candidate.label + " ↗");
+      setLink(link, url);
+      const item = element("li");
+      item.append(link);
+      candidates.append(item);
+    }
+  }
+  if (candidates.childElementCount) {
+    block.append(element("h4", "", "확인할 조문 링크"), candidates);
+  } else if (!sources.length || legal.status === "partial") {
+    const url = officialLawLink(legal.registry_url) || "https://www.law.go.kr/";
+    const link = element("a", "source-link", "국가법령정보센터에서 조회 ↗");
+    setLink(link, url);
+    block.append(link);
+  }
+  return block;
+}
+
+function renderAnswer(question, jurisdiction, reply) {
   const card = element("article", "answer-card");
   card.dataset.status = reply.status;
   const types = {
@@ -122,18 +204,28 @@ function renderAnswer(question, reply) {
   };
   const heading = element("h2", "answer-heading", question);
   heading.tabIndex = -1;
-  card.append(element("span", "response-type", types[reply.status]), heading, element("p", "answer-text", reply.answer));
+  card.append(heading);
+  if (jurisdiction) card.append(element("p", "answer-jurisdiction", "확인 대상 소재지 · " + jurisdiction));
+  const ancestor = reply.topic === "조상땅찾기";
+  if (reply.legal && typeof reply.legal === "object" && !(ancestor && reply.legal.status === "not_applicable")) {
+    card.append(renderLegal(reply.legal));
+  }
+  const historical = element("section", "case-result");
+  historical.append(element("h3", "", ancestor ? "조상땅찾기 민원업무매뉴얼" : "2022년 자료"),
+    element("span", "response-type", types[reply.status]),
+    element("p", "answer-text", reply.answer));
   if (Array.isArray(reply.notes) && reply.notes.length) {
     const notes = element("div", "answer-notes");
     for (const note of reply.notes) notes.append(element("p", "", note));
-    card.append(notes);
+    historical.append(notes);
   }
   if (Array.isArray(reply.sources) && reply.sources.length) {
     const sources = element("div", "sources");
-    sources.append(element("h3", "", "근거 자료"));
+    sources.append(element("h4", "", "수록 자료 근거"));
     reply.sources.forEach((source, index) => sources.append(renderSource(source, index)));
-    card.append(sources);
+    historical.append(sources);
   }
+  card.append(historical);
   if (Array.isArray(reply.followups) && reply.followups.length) {
     const followups = element("div", "followups");
     followups.append(element("h3", "", "이어서 검토할 질문"));
@@ -152,7 +244,7 @@ function renderAnswer(question, reply) {
   return card;
 }
 
-function showAnswer(question, reply) {
+function showAnswer(question, jurisdiction, reply) {
   if (latest.firstElementChild) {
     const previous = element("details", "past-item");
     previous.append(element("summary", "", history[history.length - 1].question), latest.firstElementChild);
@@ -161,7 +253,12 @@ function showAnswer(question, reply) {
     // Only the current answer's suggestions belong to the active conversation.
     previous.querySelector(".followups")?.remove();
   }
-  const card = renderAnswer(question, reply);
+  const selectedPlace = reply.legal?.jurisdiction;
+  if (typeof selectedPlace === "string" && selectedPlace && selectedPlace.length <= 60) {
+    jurisdiction = selectedPlace;
+    if (!jurisdictionInput.value.trim()) jurisdictionInput.value = selectedPlace;
+  }
+  const card = renderAnswer(question, jurisdiction, reply);
   latest.replaceChildren(card);
   history.push({question});
   latest.hidden = false;
@@ -176,6 +273,7 @@ function setBusy(state) {
   busy = state;
   submit.disabled = state;
   input.readOnly = state;
+  jurisdictionInput.readOnly = state;
   reset.disabled = state;
   form.setAttribute("aria-busy", String(state));
   examples.querySelectorAll("button").forEach((button) => { button.disabled = state; });
@@ -185,6 +283,7 @@ async function ask(event) {
   event.preventDefault();
   if (busy) return;
   const question = input.value.trim();
+  const jurisdiction = jurisdictionInput.value.trim();
   if (!question) {
     input.focus();
     message.className = "message error";
@@ -193,18 +292,18 @@ async function ask(event) {
   }
   setBusy(true);
   message.className = "message";
-  message.textContent = "관련 기준과 사례를 찾고 있습니다.";
+  message.textContent = "관련 법령과 수록 사례를 찾고 있습니다.";
   try {
     const response = await fetch("/api/ask", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({question, history: history.slice(-6)})
+      body: JSON.stringify({question, jurisdiction, history: history.slice(-6)})
     });
     const reply = await response.json();
     if (!response.ok || typeof reply.answer !== "string" || !["matched", "related", "insufficient"].includes(reply.status)) {
       throw new Error();
     }
-    showAnswer(question, reply);
+    showAnswer(question, jurisdiction, reply);
     message.textContent = "";
   } catch {
     message.className = "message error";
@@ -238,6 +337,7 @@ reset.addEventListener("click", () => {
   reset.hidden = true;
   examples.hidden = false;
   input.value = "";
+  jurisdictionInput.value = "";
   input.placeholder = initialPlaceholder;
   message.textContent = "";
   input.focus();
