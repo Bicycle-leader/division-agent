@@ -6,6 +6,7 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import quote
 
 from guidance import GUIDES, PROCEDURES, PROCESSING_TIMES
 
@@ -16,6 +17,7 @@ DOCUMENTS = {
 }
 ANCESTOR_DOC = "ancestor"
 ANCESTOR_TOPIC = "조상땅찾기"
+SOURCE_FIELDS = ("id", "title", "section", "page", "end_page", "printed", "kind")
 ANCESTOR_CUES = (
     r"조상(?:의)?땅찾기?|안심상속(?:원스톱)?|내(?:토지|땅)찾기"
     r"|(?:사망(?:자|한|하신|신고|했|하였)|피상속인|상속인|조상|돌아가신)"
@@ -218,6 +220,8 @@ def load_ancestor_index(path):
                 or not isinstance(row.get("body"), str)
                 or not isinstance(row.get("answer", ""), str)
                 or not isinstance(row.get("section", ""), str)
+                or not isinstance(row.get("kind", ""), str)
+                or not isinstance(row.get("printed", ""), str)
                 or type(row.get("page")) is not int or type(row.get("end_page")) is not int
                 or not 1 <= row["page"] <= row["end_page"] <= index["pages"]
                 or not isinstance(row.get("keywords", []), list)
@@ -284,6 +288,34 @@ class Library:
         return {"records": len(self.entries), "documents": [
             {"id": k, "title": v[0], "pages": v[1], "records": counts[k]} for k, v in self.documents.items()]}
 
+    def ancestor_catalog(self, query):
+        document = self.documents.get(ANCESTOR_DOC)
+        if document is None:
+            return None
+        entries = sorted((entry for entry in self.entries if entry.doc == ANCESTOR_DOC),
+                         key=lambda entry: entry.data["page"])
+        phrase = compact(query).removeprefix(ANCESTOR_TOPIC)
+        if phrase:
+            matches = {entry.data["id"]: entry for score, _, entry in
+                       self.search(f"{ANCESTOR_TOPIC} {query}", limit=len(entries)) if score}
+            for entry in entries:
+                if any(phrase in field for field in (entry.title, entry.context, entry.full, *entry.keywords)):
+                    matches.setdefault(entry.data["id"], entry)
+            entries = list(matches.values())
+        records = [{field: entry.data.get(field, "") for field in SOURCE_FIELDS} for entry in entries]
+        return {"title": document[0], "records": records, "total": len(records)}
+
+    def ancestor_record(self, record_id):
+        entry = self.by_id.get(record_id)
+        if entry is None or entry.doc != ANCESTOR_DOC:
+            return None
+        row = entry.data
+        result = {field: row.get(field, "") for field in SOURCE_FIELDS}
+        result["body"] = row["body"]
+        if "answer" in row:
+            result["answer"] = row["answer"]
+        return result
+
     def reference(self, locator):
         if isinstance(locator, str):
             return self.by_id.get(locator)
@@ -334,7 +366,7 @@ class Library:
                 scores[i] *= 1.65 if section_focus else 1.2 if title_focus else .7
             if len(e.title) >= 7 and (e.title in q or (len(q) >= 7 and q in e.title)):
                 scores[i] += 25
-            if e.data["kind"] == "서식 원문" and "서식" not in q:
+            if e.data.get("kind") == "서식 원문" and "서식" not in q:
                 scores[i] *= .3
             coverage = len(hits[i]) / max(1, len(terms))
             ranked.append((scores[i] * (.4 + coverage), coverage, e))
@@ -364,14 +396,14 @@ class Library:
         result["sources"] = [self.source(entry, terms) for entry in matches]
         if not terms or coverage < .34:
             result["status"] = "related"
-            result["answer"] = "확인이 필요한 업무를 선택하면 매뉴얼의 관련 부분과 원문 쪽수를 보여드립니다."
+            result["answer"] = "확인이 필요한 업무를 선택하면 해당 매뉴얼 항목과 수록 쪽수를 볼 수 있습니다."
             return result
         row = first.data
         answer = row.get("answer")
         result["status"] = "matched" if answer else "related"
         text = answer or row["body"]
         result["answer"] = f"{row['title']}\n\n{clip(text, terms, 1600)}" if text.strip() else (
-            "관련 항목은 표 또는 이미지로 수록돼 있습니다. 아래 PDF 원문에서 확인해 주세요.")
+            "관련 항목에 수록된 표 또는 이미지의 제목과 쪽수는 아래 매뉴얼 항목에서 확인할 수 있습니다.")
         return result
 
     @staticmethod
@@ -381,11 +413,11 @@ class Library:
         excerpt = clip(text, terms, 1000)
         if row.get("answer") and row["body"] and entry.doc == "cases" and row["kind"] == "질의회신":
             excerpt = "질의 요지\n" + clip(row["body"], terms, 400) + "\n\n회신 발췌\n" + excerpt
-        if row.get("layout_sensitive"):
+        if entry.doc != ANCESTOR_DOC and row.get("layout_sensitive"):
             excerpt = "표·도식은 PDF 원문의 배치로 확인하세요.\n\n" + excerpt
-        return {**{f: row.get(f, "") for f in ("id", "title", "section", "page", "end_page", "printed", "kind")},
-                "doc": entry.doc, "excerpt": excerpt,
-                "url": f"/pdf/{entry.doc}#page={row['page']}"}
+        url = (f"/#manual/{quote(row['id'], safe='')}" if entry.doc == ANCESTOR_DOC
+               else f"/pdf/{entry.doc}#page={row['page']}")
+        return {**{f: row.get(f, "") for f in SOURCE_FIELDS}, "doc": entry.doc, "excerpt": excerpt, "url": url}
 
     def ask(self, question, history=()):
         submitted = keyword_view(question)

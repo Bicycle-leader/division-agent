@@ -12,9 +12,20 @@ const latest = byId("latest");
 const past = byId("past");
 const pastList = byId("past-list");
 const examples = byId("examples");
+const qaView = byId("qa-view");
+const manualView = byId("manual-view");
+const manualHeading = byId("manual-heading");
+const manualSearch = byId("manual-search");
+const manualQuery = byId("manual-query");
+const manualClear = byId("manual-clear");
+const manualStatus = byId("manual-status");
+const manualContent = byId("manual-content");
+const manualTitle = "조상땅찾기 매뉴얼";
 const documents = new Map();
 const history = [];
 let busy = false;
+let manualRequest;
+let qaPosition;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -56,6 +67,14 @@ function setLink(link, href) {
   link.rel = "noopener noreferrer";
 }
 
+function manualRecordId(id) {
+  return typeof id === "string" && /^ancestor-[a-z0-9-]+$/.test(id);
+}
+
+function manualHref(id) {
+  return id ? "#manual/" + encodeURIComponent(id) : "#manual";
+}
+
 async function loadDocuments() {
   const container = byId("documents");
   container.replaceChildren(element("p", "library-state", "자료 목록을 불러오는 중입니다."));
@@ -65,7 +84,10 @@ async function loadDocuments() {
     const result = await response.json();
     if (!Array.isArray(result.documents)) throw new Error();
     byId("hosted-notice").hidden = result.mode !== "hosted";
-    byId("ancestor-example").hidden = !result.documents.some((doc) => doc.id === "ancestor");
+    const hasManual = result.documents.some((doc) => doc.id === "ancestor");
+    byId("ancestor-example").hidden = !hasManual;
+    byId("manual-nav").hidden = !hasManual;
+    documents.clear();
     container.replaceChildren();
     byId("document-count").textContent = String(result.documents.length) + "권";
     if (!result.documents.length) {
@@ -73,8 +95,12 @@ async function loadDocuments() {
     }
     for (const doc of result.documents) {
       documents.set(doc.id, doc.title);
-      const entry = element(doc.available === false ? "div" : "a", "document");
-      if (doc.available !== false) {
+      const isManual = doc.id === "ancestor";
+      const entry = element(isManual || doc.available !== false ? "a" : "div", "document");
+      if (isManual) {
+        entry.href = manualHref();
+        entry.setAttribute("aria-label", doc.title + "에서 자료 찾기");
+      } else if (doc.available !== false) {
         setLink(entry, "/pdf/" + encodeURIComponent(doc.id) + "#page=1");
         entry.setAttribute("aria-label", doc.title + " 원본 PDF 열기 (새 창)");
       }
@@ -84,7 +110,8 @@ async function loadDocuments() {
       const meta = [];
       if (Number.isInteger(doc.pages)) meta.push(doc.pages.toLocaleString("ko-KR") + "쪽");
       if (Number.isInteger(doc.records)) meta.push("검색 항목 " + doc.records.toLocaleString("ko-KR") + "건");
-      if (doc.available === false) meta.push(result.mode === "hosted" ? "원본 PDF는 로컬에서 열람" : "원본 PDF 위치 확인 필요");
+      if (isManual) meta.push("목차 · 찾기");
+      else if (doc.available === false) meta.push(result.mode === "hosted" ? "원본 PDF는 로컬에서 열람" : "원본 PDF 위치 확인 필요");
       label.append(element("span", "doc-title", doc.title), element("span", "doc-meta", meta.join(" · ")));
       entry.append(icon, label);
       container.append(entry);
@@ -105,21 +132,162 @@ function pageRange(source) {
   return "PDF " + source.page + end + "쪽";
 }
 
+function printedPage(source) {
+  if (!source.printed) return "";
+  return "책자 " + source.printed + (/쪽$/.test(source.printed) ? "" : "쪽");
+}
+
+function renderManualCatalog(data, query) {
+  const groups = new Map();
+  let count = 0;
+  for (const record of data.records) {
+    if (!record || !manualRecordId(record.id)) continue;
+    const section = record.section || "기타";
+    const group = /^붙임\s*5(?:\D|$)/.test(section) ? "붙임 5. 조상땅찾기 Q&A" : section;
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(record);
+    count += 1;
+  }
+  manualStatus.textContent = query ? "검색 결과 " + count + "건" : "목차 · " + count + "건";
+  if (!count) {
+    manualContent.append(element("p", "manual-empty", "검색 결과가 없습니다. 다른 검색어로 찾아보세요."));
+    return;
+  }
+  for (const [label, records] of groups) {
+    const section = element("section", "manual-group");
+    const list = element("ul", "manual-list");
+    section.append(element("h2", "", label), list);
+    for (const record of records) {
+      const item = element("li");
+      const link = element("a", "manual-item");
+      const pages = printedPage(record) || pageRange(record);
+      link.href = manualHref(record.id);
+      link.append(element("span", "", record.title || "매뉴얼 항목"), element("span", "source-meta", pages));
+      item.append(link);
+      list.append(item);
+    }
+    manualContent.append(section);
+  }
+}
+
+function renderManualRecord(record) {
+  const article = element("article", "manual-article");
+  const body = typeof record.body === "string" ? record.body.trim() : "";
+  const answer = typeof record.answer === "string" ? record.answer.trim() : "";
+  const meta = [record.section, record.kind, printedPage(record), pageRange(record)].filter(Boolean);
+  article.append(element("p", "source-meta", meta.join(" · ")));
+  if (answer && answer !== body) {
+    article.append(element("h3", "", "정리 내용"), element("p", "manual-text", answer));
+  }
+  if (body) {
+    if (answer && answer !== body) article.append(element("h3", "", "수록 내용"));
+    article.append(element("p", "manual-text", body));
+  } else if (!answer) {
+    article.append(element("p", "manual-text", "이 항목에 정리된 본문이 없습니다."));
+  }
+  manualContent.append(article);
+}
+
+async function showManualRoute() {
+  const hash = window.location.hash;
+  const inManual = hash === "#manual" || hash.startsWith("#manual/");
+  if (!inManual) {
+    if (manualView.hidden) return;
+    manualRequest?.abort();
+    manualRequest = undefined;
+    manualView.hidden = true;
+    qaView.hidden = false;
+    byId("skip-link").href = "#question";
+    byId("skip-link").textContent = "질문 입력으로 이동";
+    if (qaPosition) {
+      (qaPosition.focus?.isConnected ? qaPosition.focus : input).focus({preventScroll: true});
+      window.scrollTo(0, qaPosition.top);
+    }
+    return;
+  }
+  if (manualView.hidden) qaPosition = {top: window.scrollY, focus: document.activeElement};
+  qaView.hidden = true;
+  manualView.hidden = false;
+  byId("skip-link").href = "#manual-heading";
+  byId("skip-link").textContent = "매뉴얼 본문으로 이동";
+  const item = hash === "#manual" ? "" : hash.slice("#manual/".length);
+  const itemRoute = hash !== "#manual";
+  manualSearch.hidden = itemRoute;
+  byId("manual-toc").hidden = !itemRoute;
+  manualHeading.textContent = documents.get("ancestor") || manualTitle;
+  manualHeading.focus({preventScroll: true});
+  window.scrollTo(0, 0);
+  if (itemRoute && !manualRecordId(item)) {
+    manualRequest?.abort();
+    manualRequest = undefined;
+    manualContent.replaceChildren();
+    manualStatus.textContent = "선택한 매뉴얼 항목을 찾을 수 없습니다.";
+    return;
+  }
+  await loadManual(item);
+}
+
+async function loadManual(id) {
+  manualRequest?.abort();
+  const controller = new AbortController();
+  manualRequest = controller;
+  const query = manualQuery.value.trim();
+  manualClear.hidden = !query;
+  manualStatus.textContent = "매뉴얼을 불러오는 중입니다.";
+  manualContent.replaceChildren();
+  const base = "/api/manual/ancestor";
+  const url = id ? base + "/" + encodeURIComponent(id)
+    : base + (query ? "?" + new URLSearchParams({q: query}) : "");
+  try {
+    const response = await fetch(url, {signal: controller.signal});
+    if (manualRequest !== controller) return;
+    if (response.status === 404) {
+      manualStatus.textContent = id ? "선택한 매뉴얼 항목을 찾을 수 없습니다."
+        : "이 실행 환경에는 조상땅찾기 매뉴얼이 등록되어 있지 않습니다.";
+      if (!id) manualSearch.hidden = true;
+      return;
+    }
+    if (!response.ok) throw new Error();
+    const result = await response.json();
+    if (manualRequest !== controller) return;
+    if (id) {
+      if (!result || result.id !== id) throw new Error();
+      manualHeading.textContent = result.title || manualTitle;
+      manualStatus.textContent = documents.get("ancestor") || manualTitle;
+      renderManualRecord(result);
+    } else {
+      if (!Array.isArray(result?.records)) throw new Error();
+      manualHeading.textContent = result.title || manualTitle;
+      renderManualCatalog(result, query);
+    }
+  } catch {
+    if (manualRequest !== controller) return;
+    manualStatus.textContent = "매뉴얼을 불러오지 못했습니다.";
+    const retry = element("button", "retry", "다시 불러오기");
+    retry.type = "button";
+    retry.addEventListener("click", () => loadManual(id));
+    manualContent.append(retry);
+  }
+}
+
 function renderSource(source, index) {
   const box = element("details", "source");
   box.open = index === 0;
   const summary = element("summary");
   summary.append(document.createTextNode("[" + (index + 1) + "] " + (source.title || source.section || "근거 원문")));
   const docName = documents.get(source.doc) || source.doc;
-  const meta = [docName, pageRange(source)];
-  if (source.printed) meta.push("책자 " + source.printed + (/쪽$/.test(source.printed) ? "" : "쪽"));
+  const meta = [docName, pageRange(source), printedPage(source)];
   if (source.section && source.section !== source.title) meta.push(source.section);
   if (source.kind) meta.push(source.kind);
   summary.append(element("span", "source-meta", meta.filter(Boolean).join(" · ")));
   box.append(summary);
   if (source.excerpt) box.append(element("blockquote", "", source.excerpt));
-  const url = pdfLink(source.url);
-  if (url) {
+  const url = source.doc === "ancestor" ? "" : pdfLink(source.url);
+  if (source.doc === "ancestor" && manualRecordId(source.id)) {
+    const link = element("a", "source-link", "매뉴얼 항목 보기");
+    link.href = manualHref(source.id);
+    box.append(link);
+  } else if (url) {
     const link = element("a", "source-link", "PDF 원문 열기 ↗");
     setLink(link, url);
     link.setAttribute("aria-label", (docName || "자료") + " " + pageRange(source) + " 열기 (새 창)");
@@ -266,7 +434,7 @@ function showAnswer(question, jurisdiction, reply) {
   reset.hidden = false;
   input.value = "";
   input.placeholder = "이어 묻고 싶은 내용이나 조건을 입력하세요.";
-  card.querySelector(".answer-heading").focus();
+  if (!qaView.hidden) card.querySelector(".answer-heading").focus();
 }
 
 function setBusy(state) {
@@ -343,3 +511,19 @@ reset.addEventListener("click", () => {
   input.focus();
 });
 loadDocuments();
+manualSearch.addEventListener("submit", (event) => {
+  event.preventDefault();
+  loadManual("");
+});
+manualClear.addEventListener("click", () => {
+  manualQuery.value = "";
+  manualQuery.focus();
+  loadManual("");
+});
+byId("skip-link").addEventListener("click", (event) => {
+  if (manualView.hidden) return;
+  event.preventDefault();
+  manualHeading.focus();
+});
+window.addEventListener("hashchange", showManualRoute);
+showManualRoute();

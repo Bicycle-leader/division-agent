@@ -13,11 +13,12 @@ from api.status import handler as status_handler
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def request(handler, method, path, body=None):
-    headers = [f"{method} {path} HTTP/1.0", "Host: division-agent.vercel.app"]
+def request(handler, method, path, body=None, *, host="division-agent.vercel.app", server=None):
+    headers = [f"{method} {path} HTTP/1.0", f"Host: {host}"]
     if body is not None:
+        scheme = "http" if host.startswith("127.0.0.1:") else "https"
         headers += [
-            "Origin: https://division-agent.vercel.app",
+            f"Origin: {scheme}://{host}",
             "Content-Type: application/json",
             f"Content-Length: {len(body)}",
         ]
@@ -26,7 +27,7 @@ def request(handler, method, path, body=None):
     connection = Mock()
     connection.makefile.return_value = BytesIO(wire)
     connection.sendall.side_effect = output.write
-    handler(connection, ("127.0.0.1", 0), None)
+    handler(connection, ("127.0.0.1", 0), server)
 
     response = HTTPResponse(Mock(makefile=Mock(return_value=BytesIO(output.getvalue()))))
     response.begin()

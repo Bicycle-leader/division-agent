@@ -1,10 +1,15 @@
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from urllib.parse import urlencode
 import unittest
+from unittest.mock import patch
 
+from app import make_handler
 from landqa import Library
 from law_topics import plan_laws
+from test_hosted import request
 
 
 def record(id, title, page, keywords):
@@ -31,10 +36,50 @@ class AncestorQuestions(unittest.TestCase):
             }), encoding="utf-8")
             cls.local = Library(ancestor_index=index)
 
-    def test_specific_variant_points_to_correct_pdf(self):
+    def local_request(self, method, url, body=None, library=None):
+        handler = make_handler(library or self.local, {})
+        return request(handler, method, url, body, host="127.0.0.1:8765",
+                       server=SimpleNamespace(server_port=8765))
+
+    def test_specific_variant_opens_a_manual_article(self):
         reply = self.local.ask("조상땅찾기 위임장 서식")
         self.assertEqual("matched", reply["status"])
-        self.assertEqual("/pdf/ancestor#page=46", reply["sources"][0]["url"])
+        self.assertEqual("/#manual/ancestor-form-proxy", reply["sources"][0]["url"])
+
+    def test_catalog_search_and_detail(self):
+        browse = "/api/manual/ancestor"
+        code, _, catalog = self.local_request("GET", browse)
+        self.assertEqual(200, code)
+        self.assertEqual(6, catalog["total"])
+        self.assertEqual("조상땅찾기 테스트 매뉴얼", catalog["title"])
+        self.assertNotIn("body", catalog["records"][0])
+
+        code, _, found = self.local_request("GET", browse + "?" + urlencode({"q": "위임장 서식"}))
+        self.assertEqual(200, code)
+        self.assertEqual("ancestor-form-proxy", found["records"][0]["id"])
+        code, _, article = self.local_request("GET", browse + "/" + found["records"][0]["id"])
+        self.assertEqual(200, code)
+        self.assertEqual("위임장 서식", article["body"])
+        self.assertEqual("43", article["printed"])
+        self.assertNotIn("source_path", article)
+        self.assertNotIn("sha256", article)
+
+        _, _, empty = self.local_request("GET", browse + "?" + urlencode({"q": "검색어에해당하는자료없음"}))
+        self.assertEqual([], empty["records"])
+
+    def test_catalog_is_local_and_internal_links_survive_http(self):
+        code, _, _ = self.local_request("GET", "/api/manual/ancestor", library=Library())
+        self.assertEqual(404, code)
+        code, _, _ = self.local_request("GET", "/api/manual/ancestor/case-3-86")
+        self.assertEqual(404, code)
+        code, _, _ = self.local_request("GET", "/pdf/ancestor")
+        self.assertEqual(404, code)
+
+        body = json.dumps({"question": "조상땅찾기 위임장 서식"}, ensure_ascii=False).encode("utf-8")
+        with patch("landqa_http.review_law", return_value={"status": "not_applicable"}):
+            code, _, result = self.local_request("POST", "/api/ask", body)
+        self.assertEqual(200, code)
+        self.assertEqual("/#manual/ancestor-form-proxy", result["sources"][0]["url"])
 
     def test_name_lookup_cites_both_the_procedure_and_faq(self):
         reply = self.local.ask("조상땅찾기 주민등록번호 없음")

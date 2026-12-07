@@ -9,13 +9,14 @@ import threading
 import webbrowser
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from landqa import ANCESTOR_DOC, DOCUMENTS, ROOT, Library, terms_for
 from landqa_http import JsonHandler, answer_question
 
 DEFAULT_SOURCE_DIR = Path(r"D:\수수료 사례 캡처")
 ANCESTOR_INDEX = ROOT / ".local-data" / "ancestor.json"
+ANCESTOR_API = "/api/manual/ancestor"
 HASHES = {
     "cases": "b0f103b78ae9228497fe43ffcb55f228bb429c2b295b94f96e0d6a075f90e299",
     "handbook": "52955d214516a072befd1e88ae0d13afc5e6f7b202f6ac33d7376fe36c9f2e36",
@@ -24,16 +25,9 @@ ASSETS = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/
           "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
 
 
-def source_files(folder, ancestor_manifest=None):
+def source_files(folder):
     verified = {}
     candidates = [(key, folder / (title + ".pdf"), HASHES[key]) for key, (title, _) in DOCUMENTS.items()]
-    if ancestor_manifest:
-        raw_path = os.environ.get("LANDQA_ANCESTOR_PDF") or ancestor_manifest.get("source_path")
-        if raw_path:
-            path = Path(raw_path)
-            if not path.is_absolute():
-                path = ANCESTOR_INDEX.parent / path
-            candidates.append((ANCESTOR_DOC, path, ancestor_manifest["sha256"].lower()))
     for key, path, expected in candidates:
         try:
             digest = hashlib.sha256()
@@ -59,16 +53,36 @@ def make_handler(library, originals):
         def do_GET(self):
             if not self.same_host():
                 return self.send_json({"error": "로컬 주소를 사용해 주세요."}, 403)
-            path = urlsplit(self.path).path
+            target = urlsplit(self.path)
+            path = target.path
             if path in ASSETS:
                 name, mime = ASSETS[path]
                 return self.send_data(200, (ROOT / "web" / name).read_bytes(), mime)
             if path == "/api/status":
                 state = library.status()
                 for doc in state["documents"]:
-                    doc["available"] = doc["id"] in originals
+                    if doc["id"] == ANCESTOR_DOC:
+                        doc.update(available=True, url="/#manual")
+                    else:
+                        doc["available"] = doc["id"] in originals
                 return self.send_json(state)
-            if path.startswith("/pdf/") and path[5:] in library.documents:
+            if path == ANCESTOR_API:
+                try:
+                    query = parse_qs(target.query, max_num_fields=32).get("q", [""])[0].strip()
+                except ValueError:
+                    return self.send_json({"error": "검색어를 확인해 주세요."}, 400)
+                if len(query) > 200:
+                    return self.send_json({"error": "검색어는 200자까지 입력해 주세요."}, 400)
+                catalog = library.ancestor_catalog(query)
+                if catalog is None:
+                    return self.send_json({"error": "조상땅찾기 업무 매뉴얼이 등록되어 있지 않습니다."}, 404)
+                return self.send_json(catalog)
+            if path.startswith(ANCESTOR_API + "/"):
+                record = library.ancestor_record(unquote(path[len(ANCESTOR_API) + 1:]))
+                if record is None:
+                    return self.send_json({"error": "해당 매뉴얼 항목을 찾을 수 없습니다."}, 404)
+                return self.send_json(record)
+            if path.startswith("/pdf/") and path[5:] in DOCUMENTS:
                 pdf = originals.get(path[5:])
                 if pdf is None or not pdf.is_file():
                     return self.send_data(404, "원본 PDF를 찾지 못했거나 검색 자료와 판본이 다릅니다. 원본 파일 위치를 확인하고 프로그램을 다시 실행해 주세요.".encode(), "text/plain")
@@ -147,11 +161,9 @@ def main():
     action = args.action or "serve"
     if action == "serve":
         folder = getattr(args, "source_dir", None) or Path(os.environ.get("LANDQA_SOURCE_DIR", DEFAULT_SOURCE_DIR))
-        originals = source_files(folder, library.ancestor_manifest)
+        originals = source_files(folder)
         if any(key not in originals for key in DOCUMENTS):
             print(f"원본 PDF 위치를 확인하세요 · {folder}\n색인에서 질문과 근거 발췌를 조회할 수 있습니다.", flush=True)
-        if library.ancestor_manifest and ANCESTOR_DOC not in originals:
-            print("조상땅찾기 매뉴얼의 원본 파일 위치나 판본을 확인하세요. 색인은 찾았습니다.", flush=True)
         handler = make_handler(library, originals)
         with ThreadingHTTPServer(("127.0.0.1", getattr(args, "port", 0)), handler) as server:
             url = f"http://127.0.0.1:{server.server_port}/"

@@ -59,7 +59,7 @@ class JsonHandler(BaseHTTPRequestHandler):
             return self.send_json({"error": BAD_QUESTION}, 400)
         answer = answer_question(library, question, history, jurisdiction)
         for source in answer["sources"]:
-            if source["doc"] not in originals:
+            if source.get("url", "").startswith("/pdf/") and source["doc"] not in originals:
                 source["url"] = ""
         self.send_json(answer)
 
