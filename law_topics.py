@@ -39,6 +39,7 @@ FOREST = "산지관리법"
 BUILDING = "건축법"
 BUILDING_DECREE = BUILDING + " 시행령"
 REGISTRATION = "부동산등기법"
+RENEWABLE = "재생에너지 개발ㆍ이용ㆍ보급 촉진법"
 
 CADASTRAL_ARTICLES = {
     "신규등록": ("77", "63", "신규등록 신청 요건"),
@@ -218,6 +219,9 @@ def plan_laws(question: str, history=()) -> LawPlan:
         include(PLANNING_DECREE, "51", "개발행위허가 대상의 구체적 범위")
         include(PLANNING_DECREE, "56", "개발행위허가 기준과 별표 1의2")
         ordinances.append(PLANNING_ORDINANCE)
+    if re.search(r"태양광|풍력|재생에너지|발전시설", value) and re.search(r"이격거리|거리제한|주거이격", value):
+        include(RENEWABLE, "27-3", "재생에너지 발전설비 이격거리 설정 기준")
+        include(RENEWABLE + " 시행령", "27-3", "발전설비 유형·대상 및 이격거리 기준")
     if land_use_location:
         checks.append("적용 여부를 판단할 때는 용도지역, 지목과 실제 이용 현황을 확인하세요.")
 

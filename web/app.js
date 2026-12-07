@@ -322,7 +322,8 @@ function renderLegalSource(source, index) {
   box.open = index === 0;
   const title = [source.title, source.article].filter(Boolean).join(" ");
   const summary = element("summary", "", title || "관련 조문");
-  const meta = [source.kind === "ordinance" ? "관할 조례" : "국가 법령"];
+  const kinds = {"ordinance-annex": "공식 별표", "ordinance-attachment": "첨부 조례", ordinance: "관할 조례"};
+  const meta = [kinds[source.kind] || "국가 법령"];
   if (source.jurisdiction) meta.push(source.jurisdiction);
   const effectiveLabel = source.effective_basis || "시행일";
   meta.push(effectiveLabel + (source.effective_on ? " " + source.effective_on : " 미확인"));
@@ -338,6 +339,15 @@ function renderLegalSource(source, index) {
     box.append(link);
   }
   return box;
+}
+
+function renderOrdinance(ordinance) {
+  const block = element("section", "answer-section");
+  block.append(element("h3", "", "첨부 조례 근거"));
+  const edition = [ordinance.title, ordinance.number, ordinance.effective_on && ordinance.effective_on + " 시행"].filter(Boolean);
+  block.append(element("p", "legal-state", edition.join(" · ")));
+  ordinance.sources.forEach((source, index) => block.append(renderLegalSource(source, index)));
+  return block;
 }
 
 function renderLegal(legal) {
@@ -414,7 +424,9 @@ function renderAnswer(question, jurisdiction, reply) {
   const sources = Array.isArray(reply.sources) ? reply.sources : [];
   const summary = element("section", "answer-section case-result");
   summary.append(element("h3", "", "답변 요지"));
-  if (sources.length) {
+  if (reply.basis === "ordinance-attachment") {
+    summary.append(element("p", "answer-basis", "첨부 조례 기준"));
+  } else if (sources.length) {
     const title = ancestor
       ? (reply.basis === "public" ? "조상땅찾기 공식 안내" : "조상땅찾기 민원업무매뉴얼")
       : "2022년 사례집·편람";
@@ -437,6 +449,7 @@ function renderAnswer(question, jurisdiction, reply) {
     body.append(notes);
   }
   if (legal && legal.status !== "not_applicable") body.append(renderLegal(legal));
+  if (Array.isArray(reply.ordinance?.sources) && reply.ordinance.sources.length) body.append(renderOrdinance(reply.ordinance));
   if (sources.length) {
     const references = element("section", "answer-section sources");
     references.append(element("h3", "", "참고 자료"));
@@ -531,10 +544,10 @@ async function ask(event) {
 
 form.addEventListener("submit", ask);
 input.addEventListener("keydown", (event) => {
-  if (!event.isComposing && event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-    event.preventDefault();
-    form.requestSubmit();
-  }
+  // Some browsers report 229 when Enter finishes an IME composition.
+  if (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing || event.keyCode === 229) return;
+  event.preventDefault();
+  if (!busy && !event.repeat) form.requestSubmit();
 });
 examples.querySelectorAll(".example").forEach((button) => {
   button.addEventListener("click", () => {

@@ -3,8 +3,9 @@ import json
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler
 
-from landqa import Library
-from law_review import review_law
+from buan_ordinance import buan_evidence
+from landqa import ANCESTOR_TOPIC, Library
+from law_review import review_law, select_jurisdiction
 
 BAD_QUESTION = "질문은 1~2,000자로 입력해 주세요."
 
@@ -31,7 +32,23 @@ def read_question(headers, stream):
 
 def answer_question(library, question, history=(), jurisdiction=""):
     answer = library.ask(question, history)
-    answer["legal"] = review_law(question, history, jurisdiction)
+    place = select_jurisdiction(question, jurisdiction)
+    attachment = buan_evidence(question, history, place) if answer.get("topic") != ANCESTOR_TOPIC else None
+    if attachment is None:
+        answer["legal"] = review_law(question, history, jurisdiction)
+        return answer
+
+    answer["legal"] = review_law(question, history, jurisdiction, attachment=attachment)
+    answer["ordinance"] = attachment
+    edition = f"첨부 {attachment['title']} {attachment['number']} · {attachment['effective_on']} 시행본"
+    if attachment["direct"] or answer["status"] == "insufficient":
+        if answer["sources"] and answer["status"] != "insufficient":
+            answer.setdefault("review", []).append("2022년 사례집·편람 검토 · " + answer["answer"])
+        status = "matched" if any(source["excerpt"] for source in attachment["sources"]) else "related"
+        answer.update(answer=attachment["summary"], basis="ordinance-attachment", status=status)
+    else:
+        answer.setdefault("review", []).append(edition + "\n" + attachment["summary"])
+    answer.setdefault("review", []).extend(attachment["checks"])
     return answer
 
 

@@ -90,6 +90,8 @@ class LawReviewTests(unittest.TestCase):
         self.assertEqual("2024-06-01", sources[0]["effective_on"])
         self.assertEqual("전북특별자치도 부안군", sources[0]["jurisdiction"])
         self.assertEqual([], self.registry.ordinance("도시계획 조례", "경기도 부안군", ("토지분할",)))
+        exact = self.registry.ordinance("도시계획 조례", "전북 부안군", ("토지분할",), article_numbers=("21",))
+        self.assertEqual(["21"], [source["article_number"] for source in exact])
 
     def test_official_errors_do_not_expose_the_credential(self):
         def unavailable(*_):
@@ -127,3 +129,37 @@ class LawReviewTests(unittest.TestCase):
         self.assertFalse(plan_laws("회사 합병").statutes)
         self.assertEqual("", select_jurisdiction("농지 분할", "전북 부안군 123-4"))
         self.assertEqual("경기도 용인시", select_jurisdiction("경기도 용인시, 맹지 분할", ""))
+
+    def test_buan_attachment_provides_two_distinct_subdivision_clauses_without_a_key(self):
+        body = json.dumps({"question": "부안군 녹지지역 토지분할 허가기준"}, ensure_ascii=False).encode("utf-8")
+        with patch("law_review.LawRegistry", return_value=LawRegistry("")):
+            code, _, answer = request(ask_handler, "POST", "/api/ask", body)
+        self.assertEqual(200, code)
+        self.assertEqual("unavailable", answer["legal"]["status"])
+        self.assertEqual("전북특별자치도 부안군", answer["legal"]["jurisdiction"])
+        ordinance = answer["ordinance"]
+        self.assertEqual(("제2956호", "2025-07-18"), (ordinance["number"], ordinance["effective_on"]))
+        self.assertEqual(["24", "24-2"], [source["article_number"] for source in ordinance["sources"]])
+        self.assertIn("200제곱미터 이상", ordinance["sources"][0]["excerpt"])
+        self.assertIn("1,650㎡이상", ordinance["sources"][1]["excerpt"])
+
+    def test_buan_attachment_exact_reference_and_jurisdiction(self):
+        questions = (
+            ({"question": "부안군 군계획 조례 제24조의2"}, "제24조의2"),
+            ({"question": "별표 24", "jurisdiction": "부안군"}, "별표 24"),
+            ({"question": "부안군 군계획 조례 부칙 제2조"}, "부칙"),
+            ({"question": "전북 고창군 부안면 토지분할 허가기준"}, None),
+            ({"question": "부안군 분할", "jurisdiction": "전북 고창군"}, None),
+            ({"question": "부안군 건축 조례 제20조", "jurisdiction": "부안군"}, None),
+        )
+        for payload, expected in questions:
+            with self.subTest(question=payload["question"]):
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                with patch("law_review.LawRegistry", return_value=LawRegistry("")):
+                    code, _, answer = request(ask_handler, "POST", "/api/ask", body)
+                self.assertEqual(200, code)
+                if expected is None:
+                    self.assertNotIn("ordinance", answer)
+                else:
+                    self.assertEqual("ordinance-attachment", answer["basis"])
+                    self.assertTrue(answer["ordinance"]["sources"][0]["article"].startswith(expected))

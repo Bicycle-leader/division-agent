@@ -295,24 +295,25 @@ class LawRegistry:
             }
         return [sources[key] for key in requested if key in sources]
 
-    def ordinance(self, title, jurisdiction, issue_terms):
+    def ordinance(self, title, jurisdiction, issue_terms, *, article_numbers=()):
         """Return clauses whose official issue body, rule title and terms match."""
         parts = _jurisdiction_parts(jurisdiction)
         if not parts or (len(parts) == 1 and (parts[0].endswith("구") or parts[0] == "고성군")):
             return []
         terms = tuple(dict.fromkeys(_compact(term) for term in issue_terms if term.strip()))
-        if not terms:
+        wanted = tuple(dict.fromkeys(key for number in article_numbers if (key := _article_number(number))))
+        if not (terms or wanted):
             return []
 
-        sources = self._ordinance_for_authority(title, parts, terms)
+        sources = self._ordinance_for_authority(title, parts, terms, wanted)
         # The Seoul Building Ordinance applies across its wards, and the
         # metropolitan title can be verified against its actual issuer.
         if (not sources and len(parts) == 2 and parts[0] == "서울특별시"
                 and parts[1] in _SEOUL_DISTRICTS and _ordinance_title(title) == "건축조례"):
-            return self._ordinance_for_authority(title, parts[:1], terms)
+            return self._ordinance_for_authority(title, parts[:1], terms, wanted)
         return sources
 
-    def _ordinance_for_authority(self, title, parts, terms):
+    def _ordinance_for_authority(self, title, parts, terms, wanted):
         names, queries = _ordinance_queries(title, parts)
         allowed_titles = {_ordinance_title(prefix + " " + name)
                           for prefix in (parts[-1], " ".join(parts)) for name in names}
@@ -359,7 +360,10 @@ class LawRegistry:
             heading = _compact(_value(node, "조제목", "조문제목"))
             body = _article_body(node)
             compact_body = _compact(body)
-            score = sum(3 if term in heading else 1 for term in terms if term in heading or term in compact_body)
+            if wanted:
+                score = len(wanted) - wanted.index(key) if key in wanted else 0
+            else:
+                score = sum(3 if term in heading else 1 for term in terms if term in heading or term in compact_body)
             clause_date = _official_date(_value(node, "조문시행일자"))
             if not body or not score or (clause_date and clause_date > self.today):
                 continue
@@ -374,4 +378,4 @@ class LawRegistry:
                 "excerpt": _excerpt(body), "url": link,
             }))
         relevant.sort(key=lambda item: (-item[0], item[1]))
-        return [source for _, _, source in relevant[:2]]
+        return [source for _, _, source in relevant[:max(2, len(wanted))]]

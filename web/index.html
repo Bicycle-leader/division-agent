@@ -40,14 +40,14 @@
               <button class="quiet-button" id="reset" type="button" hidden>새 대화</button>
             </div>
             <form id="ask-form" class="composer">
-              <textarea id="question" name="question" rows="3" maxlength="2000" required aria-describedby="input-help" placeholder="예) 돌아가신 아버지 명의의 땅을 찾으려면 어떤 서류가 필요한가요?"></textarea>
+              <textarea id="question" name="question" rows="3" maxlength="2000" required enterkeyhint="send" aria-describedby="input-help" placeholder="예) 돌아가신 아버지 명의의 땅을 찾으려면 어떤 서류가 필요한가요?"></textarea>
               <div class="jurisdiction">
                 <label for="jurisdiction">소재지 시·군·구 <span>선택</span></label>
                 <input id="jurisdiction" name="jurisdiction" type="text" maxlength="60" aria-describedby="jurisdiction-help" placeholder="예) 전북특별자치도 부안군">
                 <p id="jurisdiction-help">관할 조례를 확인하려면 시·도와 시·군·구를 입력하세요.</p>
               </div>
               <div class="composer-bottom">
-                <span id="input-help" class="shortcut"><kbd>Ctrl</kbd> + <kbd>Enter</kbd>로 질문</span>
+                <span id="input-help" class="shortcut"><kbd>Enter</kbd>로 질문 · <kbd>Shift</kbd> + <kbd>Enter</kbd>로 줄바꿈</span>
                 <button type="submit" id="submit" class="primary">질문하기 <span class="send-arrow" aria-hidden="true">→</span></button>
               </div>
             </form>
@@ -76,6 +76,7 @@
               <button type="button" class="example"><span class="topic">토지분할</span><span class="example-text">맹지 분할</span><span class="go" aria-hidden="true">↗</span></button>
               <button type="button" class="example"><span class="topic">토지합병</span><span class="example-text">근저당 은행 동의</span><span class="go" aria-hidden="true">↗</span></button>
               <button type="button" class="example"><span class="topic">지목변경</span><span class="example-text">지목변경 서류</span><span class="go" aria-hidden="true">↗</span></button>
+            <button type="button" class="example" data-question="부안군 토지분할 허가기준"><span class="topic">부안군</span><span class="example-text">토지분할 허가기준</span><span class="go" aria-hidden="true">↗</span></button>
               <button type="button" class="example" data-question="조상땅찾기 구비서류"><span class="topic">조상땅찾기</span><span class="example-text">구비서류</span><span class="go" aria-hidden="true">↗</span></button>
             </div>
           </section>
