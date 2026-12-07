@@ -19,13 +19,14 @@ DOCUMENTS = {
 ANCESTOR_DOC = "ancestor"
 ANCESTOR_TOPIC = "조상땅찾기"
 SOURCE_FIELDS = ("id", "title", "section", "page", "end_page", "printed", "kind")
+ANCESTOR_SERVICE = r"조상(?:의)?땅(?:찾|조회|신청|서류)|안심상속|내(?:토지|땅)찾기|상속(?:받을)?토지찾기"
 ANCESTOR_PERSON = (r"조상|선조|할아버지|할머니|조부모?|조모|아버지|어머니|아빠|엄마|부모님|고인|피상속인|"
                    r"상속인|사망(?:자|한|하신|신고|했|하였)|돌아가(?:신|셨)")
 ANCESTOR_LOOKUP = r"찾|조회|검색|확인|알아|알고싶|어디.{0,5}있|있는지|있나요|있을까|소유현황"
-ANCESTOR_DISCOVERY = (rf"(?:{ANCESTOR_PERSON}).{{0,36}}(?:토지|땅).{{0,18}}(?:{ANCESTOR_LOOKUP})"
-                      rf"|(?:{ANCESTOR_PERSON}).{{0,36}}(?:{ANCESTOR_LOOKUP}).{{0,12}}(?:토지|땅)"
-                      r"|(?:피상속인|고인|사망자)(?:의|명의)?(?:토지|땅)$")
-ANCESTOR_CUES = r"조상(?:의)?땅찾기?|안심상속|내(?:토지|땅)찾기|상속(?:받을)?토지찾기|" + ANCESTOR_DISCOVERY
+ANCESTOR_DISCOVERY = (rf"(?:{ANCESTOR_PERSON}).{{0,36}}(?:토지|땅|임야).{{0,18}}(?:{ANCESTOR_LOOKUP})"
+                      rf"|(?:{ANCESTOR_PERSON}).{{0,36}}(?:{ANCESTOR_LOOKUP}).{{0,12}}(?:토지|땅|임야)"
+                      r"|(?:피상속인|고인|사망자)(?:의|명의)?(?:토지|땅|임야)$")
+ANCESTOR_CUES = ANCESTOR_SERVICE + "|" + ANCESTOR_DISCOVERY
 ANCESTOR_ALIASES = {
     "신청자격": ("신청대상", "누가신청", "신청할수있", "상속순위", "신청권", "조회자격", "대습상속"),
     "구비서류": ("첨부서류", "필요서류", "서류", "준비물", "제출서류", "지참", "챙겨", "가져가", "제적등본", "기본증명서", "가족관계증명서"),
@@ -37,19 +38,65 @@ ANCESTOR_ALIASES = {
     "처리기간": ("소요기간", "처리기간", "처리일수", "얼마나걸", "얼마걸", "며칠걸", "며칠정도", "몇일걸"),
     "수수료": ("신청비용", "돈이들", "얼마내", "무료"),
 }
-# Exact application variants take precedence over similarly worded Q&A cases.
 ANCESTOR_TIMING = r"처리기간|처리일수|소요기간|(?:며칠|몇일|얼마나?).{0,6}걸|언제.{0,6}(?:나오|받)"
 ANCESTOR_ONLINE = r"온라인|인터넷|비대면|kgeo|정부24|공동인증서|금융인증서"
-ANCESTOR_DOCUMENTS = r"서류|준비물|챙겨|가져가|지참|제적등본|기본증명서|가족관계증명서|무엇을?준비|뭐를?준비"
-ANCESTOR_REFERENCES = (
-    (r"(?:사망일(?:자)?(?:가|이)?(?:미기재|없)|제적등본정정)", "ancestor-faq-43"),
+ANCESTOR_DOCUMENT_REQUEST = r"서류|준비물|챙겨|가져가|지참|(?:무엇을?|뭐를?|뭘)(?:준비|제출)"
+ANCESTOR_DOCUMENTS = ANCESTOR_DOCUMENT_REQUEST + r"|제적등본|기본증명서|가족관계증명서"
+ANCESTOR_RECEPTION = r"어디(?:에신청|로가|가야|에서|에가)|접수처|담당부서|어느(?:구청|시청|군청)"
+ANCESTOR_FEE = r"수수료|비용|돈(?:이|을)?(?:드|내|들)|유료|무료|얼마(?:를)?내"
+ANCESTOR_NATIONALITY = r"국적.{0,6}(?:상실|잃)|(?:외국국적|귀화).{0,8}(?:취득|바뀐)"
+
+# A concrete case takes priority over general wording about application or evidence.
+ANCESTOR_CASE_REFERENCES = (
+    (r"(?:제적등본|호적).{0,20}(?:전쟁|멸실|소실|복원)|(?:전쟁|멸실|소실).{0,16}(?:제적등본|호적)", "ancestor-faq-40"),
+    (r"(?=.*제적등본)(?=.*사망(?:일(?:자)?|날짜).{0,12}(?:미기재|누락|없|안(?:적|써|나)|적혀있지|기재(?:안|되지)))|제적등본정정", "ancestor-faq-43"),
+    (r"실종|행방불명|사망기록.{0,6}누락|가족관계등록부.{0,12}사망.{0,6}누락", "ancestor-faq-42"),
+    (r"(?:국적(?:을)?(?:상실한|잃은)|외국국적의?)(?:상속인|신청인)|(?:(?<!피)상속인|신청인)(?:의|이|가|은|는)?(?:국적(?:을)?(?:상실|잃)|외국국적)", "ancestor-overseas"),
+    (rf"(?=.*(?:{ANCESTOR_NATIONALITY}))(?=.*(?:조회대상|피상속인|사망자|고인))", "ancestor-faq-41"),
+    (r"(?:확정판결|판결문).{0,20}(?:자료제공|사실조회|토지자료)|판결주문", "ancestor-court-order"),
+    (r"법원.{0,10}사실조회|사실조회(?:촉탁|회신|서)", "ancestor-faq-52"),
+    (r"재산관리인", "ancestor-faq-22"),
+    (r"상속인(?:이|을|가)?(?:없|부존재|찾을수없)", "ancestor-faq-11"),
+    (r"상속(?:을)?포기|상속순위자.{0,6}포기", "ancestor-faq-12"),
+    (r"(?:아버지|부친).{0,3}(?:할머니|조모)보다먼저(?:돌아가|사망)|(?:할머니|조모).{0,3}(?:돌아가시기|사망하기)전.{0,6}(?:아버지|부친).{0,8}(?:돌아가|사망)", "ancestor-faq-16"),
+    (r"(?:아버지|부친).{0,3}(?:할아버지|조부)보다먼저(?:돌아가|사망)|(?:할아버지|조부).{0,3}(?:돌아가시기|사망하기)전.{0,6}(?:아버지|부친).{0,8}(?:돌아가|사망)", "ancestor-faq-17"),
     (r"대습상속", "ancestor-faq-18"),
+    (r"미혼.{0,10}(?:형제|자매|동생|오빠|형이|누나)|(?:형제|자매|동생|오빠|누나).{0,12}미혼", "ancestor-faq-21"),
+    (r"미성년후견", "ancestor-faq-44"),
+    (r"성년후견|피후견인", "ancestor-faq-58"),
+    (r"친권.{0,4}(?:미지정|지정전|미확정|지정안|지정이안|지정받지|없)", "ancestor-faq-24"),
+    (r"(?=.*(?:이혼|전배우자))(?=.*친권)(?=.*(?:미성년|자녀|대리))", "ancestor-faq-23"),
+    (r"(?=.*(?:조부모|할아버지|할머니|외조부모))(?=.*(?:미성년|어린손주|미성년인손자|미성년인손녀))(?=.*(?:대리|대신))", "ancestor-faq-27"),
+    (r"(?=.*배우자)(?=.*(?:별거|이혼소송|이혼미확정))", "ancestor-faq-25"),
+    (r"사실혼|동거(?:인|배우자)", "ancestor-faq-36"),
+    (r"계부|계모|새아버지|새어머니", "ancestor-faq-28"),
+    (r"(?=.*입양)(?=.*(?:사망|돌아가).{0,10}(?:이후|후에|뒤에))", "ancestor-faq-33"),
+    (rf"입양관계증명서|(?=.*입양)(?=.*(?:{ANCESTOR_DOCUMENT_REQUEST}))", "ancestor-faq-34"),
+    (r"일반양자|친양자|친생부모|입양", "ancestor-faq-26"),
+    (r"(?=.*1960년?(?:이전|전))(?=.*(?:호적|제적).{0,6}말소)", "ancestor-faq-38"),
+    (r"1960년?(?:이전|전).{0,16}(?:증조부|증조부모|호주승계)", "ancestor-faq-37"),
+    (r"형제자매|방계혈족|4촌|(?:피상속인|고인|사망자)의?(?:형제|자매)|형제(?:도|가)(?:신청|땅|조회)", "ancestor-faq-08"),
+    (r"동명이인|같은이름(?:만|이|의다른사람)", "ancestor-faq-56"),
+    (r"(?:성명|이름).{0,7}(?:불일치|다르|달라)", "ancestor-faq-57"),
+    (r"이전된토지|이미이전|타인명의|다른사람명의로|(?:판|팔았던|매도한)땅|생전.{0,12}(?:팔|판|매도)", "ancestor-faq-09"),
+    (r"소유권(?:을)?증명|등기명의(?:도|를)?바꿀|과거(?:소유자|소유권|거래내역|변동내역)", "ancestor-faq-51"),
+    (r"소유자.{0,6}(?:오기|오류)|조회결과.{0,12}(?:등록사항정정|소유자정정)", "ancestor-correction"),
+    (r"종중.{0,16}(?:대표|토지|찾기|조회)|(?:내토지찾기|내땅찾기).{0,14}종중", "ancestor-faq-46"),
+    (r"법인합병.{0,14}(?:승계|조회|소유|등기)", "ancestor-faq-48"),
+    (r"법인명.{0,8}(?:조회|검색)|회사이름.{0,8}(?:조회|검색)", "ancestor-faq-50"),
+)
+ANCESTOR_FORM_REFERENCES = (
     (r"(?:위임장|대리인).{0,8}(?:서식|양식)|(?:서식|양식).{0,8}위임장", "ancestor-form-proxy"),
-    (r"(?=.*(?:온라인|인터넷))(?=.*(?:신청서|서식|양식))(?=.*(?:서식|양식))", "ancestor-form-online"),
+    (r"(?=.*(?:온라인|인터넷))(?=.*(?:서식|양식))", "ancestor-form-online"),
     (r"신청서.{0,8}(?:서식|양식)|(?:서식|양식).{0,8}신청서", "ancestor-form-application"),
+)
+ANCESTOR_REFERENCES = (
+    (r"사망일(?:자)?(?:가|이)?(?:미기재|없)", "ancestor-faq-43"),
     (r"(?=.*내(?:토지|땅)찾기)(?=.*미성년)", "ancestor-faq-45"),
     (r"내(?:토지|땅)찾기", "ancestor-self-service"),
+    (r"(?:토지|땅).{0,12}(?:예금|금융).{0,10}(?:같이|함께|일괄|한번에)|(?:한번에|일괄).{0,12}(?:토지|땅).{0,12}(?:예금|금융)", "ancestor-one-stop"),
     (rf"(?=.*안심상속)(?=.*(?:{ANCESTOR_TIMING}))", "ancestor-one-stop-period"),
+    (r"(?=.*안심상속)(?=.*(?:결과수령|결과확인|결과통지|문자|우편))", "ancestor-one-stop-result"),
     (r"안심상속", "ancestor-one-stop"),
     (r"(?:주민등록번호|주민번호|등록번호)(?:가|를|는|이|도)?(?:없|모르|몰라|미상)|(?:성명|이름)(?:만|으로)", "ancestor-name-search"),
     (r"(?:주민등록번호|주민번호|등록번호)(?:가|를|는|이)?(?:있|알고)", "ancestor-registration-number"),
@@ -57,20 +104,30 @@ ANCESTOR_REFERENCES = (
     (r"(?:조회결과|검색결과).{0,8}(?:없|누락|안나[오와])", "ancestor-result"),
     (r"친권자|법정대리인|미성년자대신", "ancestor-family-proxy"),
     (r"미성년자.{0,6}신청", "ancestor-rejection"),
-    (r"재외국민|외국(?:국적|인)|해외사망", "ancestor-overseas"),
+    (rf"재외국민|외국(?:국적|인)|해외사망|{ANCESTOR_NATIONALITY}", "ancestor-overseas"),
     (r"사망진단서|사망신고전|사망미등록", "ancestor-death-record"),
-    (r"상속순위|구관습법|호주상속|1960년|손자|손녀|형제자매", "ancestor-old-inheritance"),
+    (r"사망신고.{0,5}(?:안|없|미)|사망정리.{0,4}(?:안|전)", "ancestor-death-record"),
+    (r"반려|불승인", "ancestor-rejection"),
+    (r"구관습법|호주상속|1960년|1991년|손자|손녀", "ancestor-old-inheritance"),
+    (r"상속순위|상속순서|동순위|공동상속인", "ancestor-inheritance-rank"),
     (r"대리(?:로|인|신청|접수)|위임", "ancestor-proxy"),
     (ANCESTOR_TIMING, "ancestor-period"),
-    (r"수수료|비용|돈(?:이|을)?(?:드|내|들)|유료|무료|얼마(?:를)?내", "ancestor-fee"),
+    (ANCESTOR_FEE, "ancestor-fee"),
     (rf"(?=.*(?:{ANCESTOR_ONLINE}))(?=.*(?:신청방법|어떻게신청|신청순서|접수방법))", "ancestor-online-submit"),
     (rf"(?=.*(?:{ANCESTOR_ONLINE}))(?=.*(?:결과확인|결과출력|신청내역))", "ancestor-online-result"),
     (ANCESTOR_ONLINE, "ancestor-online"),
     (rf"{ANCESTOR_DOCUMENTS}|2008년?(?:이전|전)", "ancestor-documents"),
-    (r"신청자격|신청대상|신청가능|신청할수|상속인|누가|어디(?:에신청|로가|가야|에서|에가)|접수처|방문", "ancestor-eligibility"),
+    (rf"신청자격|신청대상|신청가능|신청할수|상속인|누가|{ANCESTOR_RECEPTION}|방문", "ancestor-eligibility"),
     (r"신청방법|신청절차|처리절차|접수방법|어떻게신청|어떻게(?:찾|조회)", "ancestor-process"),
     (r"^조상땅찾기(?:가|는|란|란건|라는게|라는건)?(?:뭐|뭘|무엇|뜻|정의|개요|설명|알려|궁금|관련)?(?:예요|에요|인가요|해주세요|주세요|요)?$", "ancestor-overview"),
 )
+ANCESTOR_APPLICATION_REFERENCES = (
+    (ANCESTOR_DOCUMENT_REQUEST, "ancestor-documents"),
+    (ANCESTOR_TIMING, "ancestor-period"),
+    (ANCESTOR_FEE, "ancestor-fee"),
+    (ANCESTOR_RECEPTION, "ancestor-eligibility"),
+)
+ANCESTOR_GENERAL_APPLICATION = {record_id for _, record_id in ANCESTOR_APPLICATION_REFERENCES} | {"ancestor-process"}
 CHAPTERS = {
     "토지이동": 1, "신규등록": 2, "등록전환": 3, "분할": 4, "합병": 5,
     "지목변경": 6, "등록사항정정": 7, "도시개발사업": 8, "축척변경": 9,
@@ -135,7 +192,8 @@ def compact(text):
 
 
 def ancestor_reference(value):
-    preferred = next((record_id for pattern, record_id in ANCESTOR_REFERENCES if re.search(pattern, value)), None)
+    preferred = next((record_id for pattern, record_id in (*ANCESTOR_CASE_REFERENCES, *ANCESTOR_FORM_REFERENCES, *ANCESTOR_REFERENCES)
+                      if re.search(pattern, value)), None)
     if preferred is None and re.search(ANCESTOR_DISCOVERY, value.replace(ANCESTOR_TOPIC, "")):
         return "ancestor-eligibility"
     return preferred
@@ -147,6 +205,8 @@ def topics(text):
     result = [topic for _, topic in sorted(matches)]
     if len(result) > 1 and "토지이동" in result:
         result.remove("토지이동")
+    if len(result) > 1 and ANCESTOR_TOPIC in result and not re.search(ANCESTOR_SERVICE, text):
+        result.remove(ANCESTOR_TOPIC)
     return result
 
 
@@ -247,6 +307,8 @@ def load_ancestor_index(path):
                 or not isinstance(row.get("title"), str) or not row["title"].strip()
                 or not isinstance(row.get("body"), str)
                 or not isinstance(row.get("answer", ""), str)
+                or not isinstance(row.get("review", []), list)
+                or not all(isinstance(point, str) and point.strip() for point in row.get("review", []))
                 or not isinstance(row.get("section", ""), str)
                 or not isinstance(row.get("kind", ""), str)
                 or not isinstance(row.get("printed", ""), str)
@@ -342,6 +404,8 @@ class Library:
         result["body"] = row["body"]
         if "answer" in row:
             result["answer"] = row["answer"]
+        if row.get("review"):
+            result["review"] = row["review"]
         return result
 
     def reference(self, locator):
@@ -401,11 +465,19 @@ class Library:
         return ranked[:limit]
 
     def ask_ancestor(self, question, notes):
+        value = compact(question)
+        reference = ancestor_reference(value)
+        form = next((record_id for pattern, record_id in ANCESTOR_FORM_REFERENCES if re.search(pattern, value)), None)
+        additional = [form] if form and form != reference else []
+        if reference in ANCESTOR_GENERAL_APPLICATION:
+            additional.extend(record_id for pattern, record_id in ANCESTOR_APPLICATION_REFERENCES
+                              if record_id != reference and re.search(pattern, value))
+        additional = additional[:2]
         followups = [f"{ANCESTOR_TOPIC} {detail}" for detail in ("신청 자격", "구비서류", "온라인 신청", "접수 방법")]
         result = {"topic": ANCESTOR_TOPIC, "status": "insufficient", "notes": notes,
-                  "basis": "manual", "sources": [], "followups": followups}
+                  "basis": "manual", "sources": [], "review": [],
+                  "followups": [item for item in followups if ancestor_reference(compact(item)) != reference]}
         if not self.ancestor_manifest:
-            reference = ancestor_reference(compact(question))
             guidance = public_ancestor_guidance(reference) if reference else None
             if guidance is None:
                 answer, sources = public_ancestor_guidance(None)
@@ -414,6 +486,11 @@ class Library:
             else:
                 answer, sources = guidance
                 status = "matched"
+            for record_id in additional:
+                extra = public_ancestor_guidance(record_id)
+                if extra is not None and extra[0] != answer:
+                    result["review"].append(extra[0])
+                    sources.extend(source for source in extra[1] if source not in sources)
             result.update(basis="public", status=status, answer=answer, sources=sources)
             if self.ancestor_index_invalid:
                 notes.append("등록된 매뉴얼 색인을 읽을 수 없어 공식 민원 안내를 참고했습니다.")
@@ -433,8 +510,15 @@ class Library:
         matches = [entry for score, _, entry in ranked if score >= top * .65][:3]
         if first.data["id"] == "ancestor-name-search" and "ancestor-faq-56" in self.by_id:
             matches = [first, self.by_id["ancestor-faq-56"]]
-        result["sources"] = [self.source(entry, terms) for entry in matches]
         row = first.data
+        result["review"].extend(row.get("review", []))
+        for record_id in additional:
+            entry = self.by_id.get(record_id)
+            if entry and entry.data.get("answer") and entry != first:
+                result["review"].append(entry.data["answer"])
+                if entry not in matches:
+                    matches.append(entry)
+        result["sources"] = [self.source(entry, terms) for entry in matches]
         answer = row.get("answer")
         result["status"] = "matched" if answer else "related"
         text = answer or row["body"]
@@ -445,7 +529,7 @@ class Library:
     @staticmethod
     def source(entry, terms):
         row = entry.data
-        text = row.get("answer") or row["body"]
+        text = row["body"] if entry.doc == ANCESTOR_DOC else row.get("answer") or row["body"]
         excerpt = clip(text, terms, 1000)
         if row.get("answer") and row["body"] and entry.doc == "cases" and row["kind"] == "질의회신":
             excerpt = "질의 요지\n" + clip(row["body"], terms, 400) + "\n\n회신 발췌\n" + excerpt

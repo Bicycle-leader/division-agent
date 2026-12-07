@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from landqa import ANCESTOR_TOPIC, contextualize, inferred_topics, keyword_view, topics
+from landqa import ANCESTOR_TOPIC, ancestor_reference, contextualize, inferred_topics, keyword_view, topics
 
 
 @dataclass(frozen=True)
@@ -123,6 +123,17 @@ def plan_laws(question: str, history=()) -> LawPlan:
         include(CADASTRAL, "76", "상속인의 피상속인 토지 관련 지적전산자료 신청 및 사전 심사 예외")
         include(CADASTRAL_DECREE, "62", "지적전산자료 이용·활용 신청 및 자료 제공 절차")
         include(SPATIAL_DATA_RULE, "13", "상속인 또는 대리인의 민원용 지적전산자료 신청과 제출 서류")
+        reference = ancestor_reference(value)
+        substitution = {"ancestor-faq-16", "ancestor-faq-17", "ancestor-faq-18"}
+        if reference in substitution | {"ancestor-old-inheritance", "ancestor-inheritance-rank",
+                                        "ancestor-faq-08", "ancestor-faq-12", "ancestor-faq-21"}:
+            include("민법", "1000", "법정상속인의 순위")
+        if reference in substitution:
+            include("민법", "1001", "대습상속인의 지위와 요건")
+        if reference in {"ancestor-inheritance-rank", "ancestor-faq-25", "ancestor-faq-36"}:
+            include("민법", "1003", "배우자의 상속순위")
+        if reference == "ancestor-faq-12":
+            include("민법", "1042", "상속포기의 소급효")
 
     cadastral = [topic for topic in selected if topic in CADASTRAL_ARTICLES]
     survey_fee = re.search(r"(?:측량|연접지).*(?:수수료|비용|감면)|(?:수수료|비용).*(?:측량|연접지)", value)

@@ -13,6 +13,8 @@ const past = byId("past");
 const pastList = byId("past-list");
 const examples = byId("examples");
 const qaView = byId("qa-view");
+const qaNav = byId("qa-nav");
+const manualNav = byId("manual-nav");
 const manualView = byId("manual-view");
 const manualHeading = byId("manual-heading");
 const manualSearch = byId("manual-search");
@@ -88,7 +90,7 @@ async function loadDocuments() {
     if (!Array.isArray(result.documents)) throw new Error();
     byId("hosted-notice").hidden = result.mode !== "hosted";
     const hasManual = result.documents.some((doc) => doc.id === "ancestor");
-    byId("manual-nav").hidden = !hasManual;
+    manualNav.hidden = !hasManual;
     documents.clear();
     container.replaceChildren();
     byId("document-count").textContent = String(result.documents.length) + "권";
@@ -179,20 +181,26 @@ function renderManualRecord(record) {
   const meta = [record.section, record.kind, printedPage(record), pageRange(record)].filter(Boolean);
   article.append(element("p", "source-meta", meta.join(" · ")));
   if (answer && answer !== body) {
-    article.append(element("h3", "", "정리 내용"), element("p", "manual-text", answer));
+    article.append(element("h2", "", "정리 내용"), element("p", "manual-text", answer));
   }
   if (body) {
-    if (answer && answer !== body) article.append(element("h3", "", "수록 내용"));
+    if (answer && answer !== body) article.append(element("h2", "", "수록 내용"));
     article.append(element("p", "manual-text", body));
   } else if (!answer) {
     article.append(element("p", "manual-text", "이 항목에 정리된 본문이 없습니다."));
   }
+  const review = textList(record.review, "review-list");
+  if (review) article.append(element("h2", "", "검토 내용"), review);
   manualContent.append(article);
 }
 
 async function showManualRoute() {
   const hash = window.location.hash;
   const inManual = hash === "#manual" || hash.startsWith("#manual/");
+  const activeNav = inManual ? manualNav : qaNav;
+  const inactiveNav = inManual ? qaNav : manualNav;
+  activeNav.setAttribute("aria-current", "page");
+  inactiveNav.removeAttribute("aria-current");
   if (!inManual) {
     if (manualView.hidden) return;
     manualRequest?.abort();
@@ -274,7 +282,7 @@ async function loadManual(id) {
 
 function renderSource(source, index) {
   if (source.doc === "ancestor-public") {
-    const item = element("p", "legal-note");
+    const item = element("p", "official-source");
     const url = officialLink(source.url, (host) => ["kgeop.go.kr", "www.gov.kr", "www.law.go.kr"].includes(host));
     if (url) {
       const link = element("a", "source-link", source.title + " ↗");
@@ -287,8 +295,7 @@ function renderSource(source, index) {
   }
   const box = element("details", "source");
   box.open = index === 0;
-  const summary = element("summary");
-  summary.append(document.createTextNode("[" + (index + 1) + "] " + (source.title || source.section || "근거 원문")));
+  const summary = element("summary", "", source.title || source.section || "근거 원문");
   const docName = documents.get(source.doc) || source.doc;
   const meta = [docName, pageRange(source), printedPage(source)];
   if (source.section && source.section !== source.title) meta.push(source.section);
@@ -334,8 +341,8 @@ function renderLegalSource(source, index) {
 }
 
 function renderLegal(legal) {
-  const block = element("section", "legal-result");
-  block.append(element("h3", "", "현행 법령 검토"));
+  const block = element("section", "answer-section legal-result");
+  block.append(element("h3", "", "관련 법령"));
   const labels = {
     verified: "공식 조회 완료",
     partial: "일부 근거 확인",
@@ -376,6 +383,15 @@ function renderLegal(legal) {
   return block;
 }
 
+function textList(items, className) {
+  if (!Array.isArray(items)) return null;
+  const list = element("ul", className);
+  for (const item of items) {
+    if (typeof item === "string" && item.trim()) list.append(element("li", "", item.trim()));
+  }
+  return list.childElementCount ? list : null;
+}
+
 function renderAnswer(question, jurisdiction, reply) {
   const card = element("article", "answer-card");
   card.dataset.status = reply.status;
@@ -384,34 +400,51 @@ function renderAnswer(question, jurisdiction, reply) {
     related: "관련 자료 검토",
     insufficient: "판단 근거 부족"
   };
+  const questionBlock = element("header", "answer-question");
+  const labels = element("div", "answer-label-row");
+  labels.append(element("p", "answer-label", "질문 요지"), element("span", "response-type", types[reply.status]));
   const heading = element("h2", "answer-heading", question);
   heading.tabIndex = -1;
-  card.append(heading);
-  if (jurisdiction) card.append(element("p", "answer-jurisdiction", "확인 대상 소재지 · " + jurisdiction));
+  questionBlock.append(labels, heading);
+  if (jurisdiction) questionBlock.append(element("p", "answer-jurisdiction", "확인 대상 소재지 · " + jurisdiction));
+  const body = element("div", "answer-body");
+  card.append(questionBlock, body);
   const ancestor = reply.topic === "조상땅찾기";
-  const publicGuidance = ancestor && reply.basis === "public";
   const legal = reply.legal && typeof reply.legal === "object" ? reply.legal : undefined;
-  if (legal && !ancestor) card.append(renderLegal(legal));
-  const historical = element("section", "case-result");
-  const title = ancestor ? (publicGuidance ? "조상땅찾기 공식 안내" : "조상땅찾기 민원업무매뉴얼") : "2022년 자료";
-  historical.append(element("h3", "", title),
-    element("span", "response-type", types[reply.status]),
-    element("p", "answer-text", reply.answer));
-  if (Array.isArray(reply.notes) && reply.notes.length) {
-    const notes = element("div", "answer-notes");
-    for (const note of reply.notes) notes.append(element("p", "", note));
-    historical.append(notes);
+  const sources = Array.isArray(reply.sources) ? reply.sources : [];
+  const summary = element("section", "answer-section case-result");
+  summary.append(element("h3", "", "답변 요지"));
+  if (sources.length) {
+    const title = ancestor
+      ? (reply.basis === "public" ? "조상땅찾기 공식 안내" : "조상땅찾기 민원업무매뉴얼")
+      : "2022년 사례집·편람";
+    summary.append(element("p", "answer-basis", title));
   }
-  if (Array.isArray(reply.sources) && reply.sources.length) {
-    const sources = element("div", "sources");
-    sources.append(element("h4", "", publicGuidance ? "공식 안내 출처" : "수록 자료 근거"));
-    reply.sources.forEach((source, index) => sources.append(renderSource(source, index)));
-    historical.append(sources);
+  summary.append(element("p", "answer-text", reply.answer));
+  body.append(summary);
+  const reviewList = textList(reply.review, "review-list");
+  if (reviewList) {
+    const review = element("section", "answer-section");
+    review.append(element("h3", "", "검토 내용"), reviewList);
+    body.append(review);
   }
-  card.append(historical);
-  if (ancestor && legal && legal.status !== "not_applicable") card.append(renderLegal(legal));
+  const notesList = textList(reply.notes);
+  if (notesList) {
+    const notes = element("section", "answer-section");
+    const panel = element("div", "answer-notes");
+    panel.append(notesList);
+    notes.append(element("h3", "", "확인 사항"), panel);
+    body.append(notes);
+  }
+  if (legal && legal.status !== "not_applicable") body.append(renderLegal(legal));
+  if (sources.length) {
+    const references = element("section", "answer-section sources");
+    references.append(element("h3", "", "참고 자료"));
+    sources.forEach((source, index) => references.append(renderSource(source, index)));
+    body.append(references);
+  }
   if (Array.isArray(reply.followups) && reply.followups.length) {
-    const followups = element("div", "followups");
+    const followups = element("section", "answer-section followups");
     followups.append(element("h3", "", "이어서 검토할 질문"));
     for (const text of reply.followups) {
       const button = element("button", "followup", text);
@@ -423,7 +456,7 @@ function renderAnswer(question, jurisdiction, reply) {
       });
       followups.append(button);
     }
-    card.append(followups);
+    body.append(followups);
   }
   return card;
 }

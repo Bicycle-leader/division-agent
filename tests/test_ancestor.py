@@ -33,6 +33,10 @@ class AncestorQuestions(unittest.TestCase):
                     record("proxy", "대리 신청 위임장", 6, ["위임장"]),
                     record("form-proxy", "위임장 서식", 46, ["서식"]),
                     record("name-search", "성명 조회", 17, ["등록번호없음"]),
+                    {**record("faq-12", "상속포기 질의", 68, ["상속포기"]),
+                     "body": "매뉴얼 질의회신 발췌", "review": ["법원의 상속포기 확인 서류를 확인합니다."]},
+                    record("faq-22", "법원 선임 상속재산관리인 질의", 71, ["재산관리인"]),
+                    record("faq-43", "제적등본 사망일 누락 질의", 76, ["사망일미기재"]),
                     record("faq-56", "성명 조회 관련 질의회신", 80, ["동명이인"]),
                     record("faq-18", "대습상속 안내", 69, ["대습상속"]),
                 ],
@@ -53,7 +57,7 @@ class AncestorQuestions(unittest.TestCase):
         browse = "/api/manual/ancestor"
         code, _, catalog = self.local_request("GET", browse)
         self.assertEqual(200, code)
-        self.assertEqual(9, catalog["total"])
+        self.assertEqual(12, catalog["total"])
         self.assertEqual("조상땅찾기 테스트 매뉴얼", catalog["title"])
         self.assertNotIn("body", catalog["records"][0])
 
@@ -66,6 +70,10 @@ class AncestorQuestions(unittest.TestCase):
         self.assertEqual("43", article["printed"])
         self.assertNotIn("source_path", article)
         self.assertNotIn("sha256", article)
+
+        code, _, detail = self.local_request("GET", browse + "/ancestor-faq-12")
+        self.assertEqual(200, code)
+        self.assertEqual(["법원의 상속포기 확인 서류를 확인합니다."], detail["review"])
 
         _, _, empty = self.local_request("GET", browse + "?" + urlencode({"q": "검색어에해당하는자료없음"}))
         self.assertEqual([], empty["records"])
@@ -119,8 +127,39 @@ class AncestorQuestions(unittest.TestCase):
                 self.assertEqual("ancestor-" + entry, reply["sources"][0]["id"])
 
     def test_ordinary_land_questions_do_not_search_private_manual(self):
-        reply = self.local.ask("농지 분할", [{"question": "조상땅찾기"}])
-        self.assertNotIn("ancestor", {source["doc"] for source in reply["sources"]})
+        for question in ("농지 분할", "아버지 땅 분할이 가능한지 확인하고 싶습니다"):
+            reply = self.local.ask(question, [{"question": "조상땅찾기"}])
+            self.assertNotEqual("조상땅찾기", reply.get("topic"))
+            self.assertTrue(reply["sources"])
+            self.assertNotIn("ancestor", {source["doc"] for source in reply["sources"]})
         hosted = Library()
         self.assertNotIn("ancestor", hosted.documents)
         self.assertIsNone(hosted.ancestor_record("ancestor-form-proxy"))
+
+    def test_specific_manual_case_takes_precedence_over_general_words(self):
+        questions = (
+            ("법원이 지정한 상속재산관리인도 조상땅찾기를 신청할 수 있나요?", "faq-22"),
+            ("조상땅찾기 제적등본에 사망 날짜가 적혀 있지 않아요", "faq-43"),
+        )
+        for question, record_id in questions:
+            with self.subTest(question=question):
+                reply = self.local.ask(question)
+                self.assertEqual("ancestor-" + record_id, reply["sources"][0]["id"])
+
+        history = [{"question": "조상땅찾기 구비서류"}]
+        question = "상속포기 결정문이 있어요"
+        reply = self.local.ask(question, history)
+        self.assertEqual("ancestor-faq-12", reply["sources"][0]["id"])
+        self.assertEqual("매뉴얼 질의회신 발췌", reply["sources"][0]["excerpt"])
+        self.assertEqual(["법원의 상속포기 확인 서류를 확인합니다."], reply["review"])
+        statutes = plan_laws(question, history).statutes
+        self.assertIn(("민법", "1042"), {(item.name, item.article) for item in statutes})
+
+    def test_compound_application_question_keeps_both_manual_references(self):
+        reply = self.local.ask("조상땅찾기 준비 서류와 처리기간이 궁금합니다")
+        self.assertEqual(["ancestor-period", "ancestor-documents"], [source["id"] for source in reply["sources"]])
+        self.assertIn("방문 구비서류", reply["review"])
+
+        reply = self.local.ask("조상땅찾기 상속포기한 경우 위임장 서식도 알려주세요")
+        self.assertEqual(["ancestor-faq-12", "ancestor-form-proxy"], [source["id"] for source in reply["sources"]])
+        self.assertIn("위임장 서식", reply["review"])
