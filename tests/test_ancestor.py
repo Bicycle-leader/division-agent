@@ -26,6 +26,9 @@ class AncestorQuestions(unittest.TestCase):
             index.write_text(json.dumps({
                 "title": "조상땅찾기 테스트 매뉴얼", "pages": 81, "sha256": "0" * 64,
                 "records": [
+                    record("overview", "조상땅찾기 서비스 개요", 4, ["토지소유현황"]),
+                    record("eligibility", "방문·온라인 신청 자격과 접수처", 5, ["접수처"]),
+                    record("period", "방문·온라인 처리기간", 5, ["처리기간"]),
                     record("documents", "방문 구비서류", 6, ["구비서류"]),
                     record("proxy", "대리 신청 위임장", 6, ["위임장"]),
                     record("form-proxy", "위임장 서식", 46, ["서식"]),
@@ -50,7 +53,7 @@ class AncestorQuestions(unittest.TestCase):
         browse = "/api/manual/ancestor"
         code, _, catalog = self.local_request("GET", browse)
         self.assertEqual(200, code)
-        self.assertEqual(6, catalog["total"])
+        self.assertEqual(9, catalog["total"])
         self.assertEqual("조상땅찾기 테스트 매뉴얼", catalog["title"])
         self.assertNotIn("body", catalog["records"][0])
 
@@ -92,8 +95,32 @@ class AncestorQuestions(unittest.TestCase):
         self.assertEqual("ancestor-faq-18", reply["sources"][0]["id"])
         self.assertEqual("76", plan_laws("대습상속", history).statutes[0].article)
 
+    def test_natural_questions_select_the_relevant_manual_entry(self):
+        questions = {
+            "조상땅찾기 구비서류가 무엇인가요?": "documents",
+            "조상땅찾기 할 때 꼭 챙겨야 할 게 뭐가 있을까요?": "documents",
+            "할아버지 명의로 된 땅을 찾아보려는데 준비물이 있나요?": "documents",
+            "아버지가 돌아가셨는데 소유하신 토지를 알아보려면?": "eligibility",
+            "조상땅찾기 얼마 걸리나요?": "period",
+        }
+        for question, entry in questions.items():
+            with self.subTest(question=question):
+                reply = self.local.ask(question)
+                self.assertEqual("matched", reply["status"])
+                self.assertEqual("ancestor-" + entry, reply["sources"][0]["id"])
+
+    def test_followups_do_not_repeat_the_previous_form(self):
+        history = [{"question": "조상땅찾기 위임장 서식"}]
+        for question, entry in (("그럼 기본증명서도 가져가야 하나요?", "documents"),
+                                ("며칠 정도 걸리나요?", "period"),
+                                ("어디로 가야 돼요?", "eligibility")):
+            with self.subTest(question=question):
+                reply = self.local.ask(question, history)
+                self.assertEqual("ancestor-" + entry, reply["sources"][0]["id"])
+
     def test_ordinary_land_questions_do_not_search_private_manual(self):
-        self.assertNotIn("ancestor", {source["doc"] for source in self.local.ask("농지 분할")["sources"]})
+        reply = self.local.ask("농지 분할", [{"question": "조상땅찾기"}])
+        self.assertNotIn("ancestor", {source["doc"] for source in reply["sources"]})
         hosted = Library()
         self.assertNotIn("ancestor", hosted.documents)
-        self.assertFalse(hosted.ask("조상땅찾기 서류")["sources"])
+        self.assertIsNone(hosted.ancestor_record("ancestor-form-proxy"))

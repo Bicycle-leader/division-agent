@@ -76,3 +76,12 @@ class HostedTests(unittest.TestCase):
         self.assertEqual(200, code)
         self.assertIn("은행이 동의해도 합병할 수 없", payload["answer"])
         self.assertEqual("handbook-135-2", payload["sources"][0]["id"])
+
+    def test_hosted_ancestor_question_has_public_guidance_without_private_entries(self):
+        body = json.dumps({"question": "할아버지 명의 땅을 찾으려면 준비물이 있나요?"}, ensure_ascii=False).encode("utf-8")
+        code, _, payload = request(ask_handler, "POST", "/api/ask", body)
+        self.assertEqual(200, code)
+        self.assertEqual(("matched", "public"), (payload["status"], payload["basis"]))
+        self.assertIn("제적등본", payload["answer"])
+        self.assertEqual({"ancestor-public"}, {source["doc"] for source in payload["sources"]})
+        self.assertTrue(all(source["url"].startswith("https://") for source in payload["sources"]))

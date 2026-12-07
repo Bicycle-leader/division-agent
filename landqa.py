@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
+from ancestor_guidance import public_ancestor_guidance
 from guidance import GUIDES, PROCEDURES, PROCESSING_TIMES
 
 ROOT = Path(__file__).resolve().parent
@@ -18,23 +19,28 @@ DOCUMENTS = {
 ANCESTOR_DOC = "ancestor"
 ANCESTOR_TOPIC = "조상땅찾기"
 SOURCE_FIELDS = ("id", "title", "section", "page", "end_page", "printed", "kind")
-ANCESTOR_CUES = (
-    r"조상(?:의)?땅찾기?|안심상속(?:원스톱)?|내(?:토지|땅)찾기"
-    r"|(?:사망(?:자|한|하신|신고|했|하였)|피상속인|상속인|조상|돌아가신)"
-    r".{0,20}(?:(?:토지|땅)(?:소유현황|이있는지|을?찾|정보|.{0,5}조회|.{0,5}확인))"
-)
+ANCESTOR_PERSON = (r"조상|선조|할아버지|할머니|조부모?|조모|아버지|어머니|아빠|엄마|부모님|고인|피상속인|"
+                   r"상속인|사망(?:자|한|하신|신고|했|하였)|돌아가(?:신|셨)")
+ANCESTOR_LOOKUP = r"찾|조회|검색|확인|알아|알고싶|어디.{0,5}있|있는지|있나요|있을까|소유현황"
+ANCESTOR_DISCOVERY = (rf"(?:{ANCESTOR_PERSON}).{{0,36}}(?:토지|땅).{{0,18}}(?:{ANCESTOR_LOOKUP})"
+                      rf"|(?:{ANCESTOR_PERSON}).{{0,36}}(?:{ANCESTOR_LOOKUP}).{{0,12}}(?:토지|땅)"
+                      r"|(?:피상속인|고인|사망자)(?:의|명의)?(?:토지|땅)$")
+ANCESTOR_CUES = r"조상(?:의)?땅찾기?|안심상속|내(?:토지|땅)찾기|상속(?:받을)?토지찾기|" + ANCESTOR_DISCOVERY
 ANCESTOR_ALIASES = {
     "신청자격": ("신청대상", "누가신청", "신청할수있", "상속순위", "신청권", "조회자격", "대습상속"),
-    "구비서류": ("첨부서류", "필요서류", "서류", "준비물", "제출서류", "지참"),
-    "신청방법": ("신청절차", "처리절차", "신청방법", "신청접수", "접수처", "어디에신청"),
+    "구비서류": ("첨부서류", "필요서류", "서류", "준비물", "제출서류", "지참", "챙겨", "가져가", "제적등본", "기본증명서", "가족관계증명서"),
+    "신청방법": ("신청절차", "처리절차", "신청방법", "신청접수", "접수처", "어디에신청", "어디로가", "어디가야"),
     "온라인": ("인터넷", "비대면", "온라인", "kgeo", "정부24"),
     "대리신청": ("대리인", "위임", "대리접수"),
     "등록번호없음": ("주민등록번호가없", "주민번호가없", "주민번호없", "이름만", "성명만", "등록번호모르"),
     "신청기한": ("신청기간", "신청기한", "언제까지"),
-    "처리기간": ("소요기간", "처리기간", "며칠걸"),
-    "수수료": ("신청비용", "얼마", "무료"),
+    "처리기간": ("소요기간", "처리기간", "처리일수", "얼마나걸", "얼마걸", "며칠걸", "며칠정도", "몇일걸"),
+    "수수료": ("신청비용", "돈이들", "얼마내", "무료"),
 }
 # Exact application variants take precedence over similarly worded Q&A cases.
+ANCESTOR_TIMING = r"처리기간|처리일수|소요기간|(?:며칠|몇일|얼마나?).{0,6}걸|언제.{0,6}(?:나오|받)"
+ANCESTOR_ONLINE = r"온라인|인터넷|비대면|kgeo|정부24|공동인증서|금융인증서"
+ANCESTOR_DOCUMENTS = r"서류|준비물|챙겨|가져가|지참|제적등본|기본증명서|가족관계증명서|무엇을?준비|뭐를?준비"
 ANCESTOR_REFERENCES = (
     (r"(?:사망일(?:자)?(?:가|이)?(?:미기재|없)|제적등본정정)", "ancestor-faq-43"),
     (r"대습상속", "ancestor-faq-18"),
@@ -42,17 +48,28 @@ ANCESTOR_REFERENCES = (
     (r"(?=.*(?:온라인|인터넷))(?=.*(?:신청서|서식|양식))(?=.*(?:서식|양식))", "ancestor-form-online"),
     (r"신청서.{0,8}(?:서식|양식)|(?:서식|양식).{0,8}신청서", "ancestor-form-application"),
     (r"(?=.*내(?:토지|땅)찾기)(?=.*미성년)", "ancestor-faq-45"),
-    (r"내(?:토지|땅)찾기(?:$|방법|절차|신청|는|를|란|뜻)", "ancestor-self-service"),
-    (r"(?=.*안심상속)(?=.*(?:처리기간|소요기간|며칠|얼마나걸))", "ancestor-one-stop-period"),
+    (r"내(?:토지|땅)찾기", "ancestor-self-service"),
+    (rf"(?=.*안심상속)(?=.*(?:{ANCESTOR_TIMING}))", "ancestor-one-stop-period"),
     (r"안심상속", "ancestor-one-stop"),
-    (r"2008년?(?:이전|전)", "ancestor-documents"),
-    (r"(?:주민등록번호|주민번호|등록번호)(?:가|를|는|이)?(?:없|모르)|(?:성명|이름)만", "ancestor-name-search"),
+    (r"(?:주민등록번호|주민번호|등록번호)(?:가|를|는|이|도)?(?:없|모르|몰라|미상)|(?:성명|이름)(?:만|으로)", "ancestor-name-search"),
     (r"(?:주민등록번호|주민번호|등록번호)(?:가|를|는|이)?(?:있|알고)", "ancestor-registration-number"),
     (r"등기부.{0,9}(?:없|조회(?:가)?안|안나오)|토지대장지번.{0,9}등기부", "ancestor-faq-53"),
-    (r"(?:조회결과|검색결과)(?:가|에)?(?:없|누락|안나오)", "ancestor-result"),
+    (r"(?:조회결과|검색결과).{0,8}(?:없|누락|안나[오와])", "ancestor-result"),
     (r"친권자|법정대리인|미성년자대신", "ancestor-family-proxy"),
     (r"미성년자.{0,6}신청", "ancestor-rejection"),
-    (r"^(?:돌아가신|사망(?:한|하신)).{1,14}?(?:명의)?(?:토지|땅)(?:소유현황|을)?(?:찾(?:고싶어요|기)?|조회|확인)(?:해요|하려고요|가요)?$", "ancestor-eligibility"),
+    (r"재외국민|외국(?:국적|인)|해외사망", "ancestor-overseas"),
+    (r"사망진단서|사망신고전|사망미등록", "ancestor-death-record"),
+    (r"상속순위|구관습법|호주상속|1960년|손자|손녀|형제자매", "ancestor-old-inheritance"),
+    (r"대리(?:로|인|신청|접수)|위임", "ancestor-proxy"),
+    (ANCESTOR_TIMING, "ancestor-period"),
+    (r"수수료|비용|돈(?:이|을)?(?:드|내|들)|유료|무료|얼마(?:를)?내", "ancestor-fee"),
+    (rf"(?=.*(?:{ANCESTOR_ONLINE}))(?=.*(?:신청방법|어떻게신청|신청순서|접수방법))", "ancestor-online-submit"),
+    (rf"(?=.*(?:{ANCESTOR_ONLINE}))(?=.*(?:결과확인|결과출력|신청내역))", "ancestor-online-result"),
+    (ANCESTOR_ONLINE, "ancestor-online"),
+    (rf"{ANCESTOR_DOCUMENTS}|2008년?(?:이전|전)", "ancestor-documents"),
+    (r"신청자격|신청대상|신청가능|신청할수|상속인|누가|어디(?:에신청|로가|가야|에서|에가)|접수처|방문", "ancestor-eligibility"),
+    (r"신청방법|신청절차|처리절차|접수방법|어떻게신청|어떻게(?:찾|조회)", "ancestor-process"),
+    (r"^조상땅찾기(?:가|는|란|란건|라는게|라는건)?(?:뭐|뭘|무엇|뜻|정의|개요|설명|알려|궁금|관련)?(?:예요|에요|인가요|해주세요|주세요|요)?$", "ancestor-overview"),
 )
 CHAPTERS = {
     "토지이동": 1, "신규등록": 2, "등록전환": 3, "분할": 4, "합병": 5,
@@ -115,6 +132,13 @@ ENDINGS = sorted("으로부터 에서부터 에게서 으로서는 에서는 이
 
 def compact(text):
     return re.sub(r"[^0-9a-z가-힣]", "", unicodedata.normalize("NFKC", text).lower())
+
+
+def ancestor_reference(value):
+    preferred = next((record_id for pattern, record_id in ANCESTOR_REFERENCES if re.search(pattern, value)), None)
+    if preferred is None and re.search(ANCESTOR_DISCOVERY, value.replace(ANCESTOR_TOPIC, "")):
+        return "ancestor-eligibility"
+    return preferred
 
 
 def topics(text):
@@ -181,12 +205,16 @@ def contextualize(question, history):
         if implied and not (continuation and set(implied) == set(previous_topics)):
             return question
         known_condition = any(guide.topic in previous_topics and re.search(guide.cues, value) for guide in GUIDES)
-        if ANCESTOR_TOPIC in previous_topics:
+        ancestor_context = ANCESTOR_TOPIC in previous_topics
+        if ancestor_context:
             known_condition = known_condition or any(
                 key in value or any(alias in value for alias in aliases)
-                for key, aliases in ANCESTOR_ALIASES.items())
+                for key, aliases in ANCESTOR_ALIASES.items()) or ancestor_reference(value) is not None
         if not (continuation or correction or intent_only or known_condition or value == "기간"):
             return question
+        if ancestor_context:
+            service = re.search(r"안심상속|내(?:토지|땅)찾기", compact(prior))
+            return f"{service[0] if service else ANCESTOR_TOPIC} {question}"
         keep_previous_facts = continuation and not (intent_only or correction) and re.search(
             r"^(그럼|그러면|그경우|이경우|위사례|그렇다면|그때|이때|거기서)|원고|피고|단독|(?:금융기관|은행)", value)
         context = previous_topics + ([prior] if keep_previous_facts else [])
@@ -327,12 +355,14 @@ class Library:
 
     def search(self, question, limit=6):
         terms = terms_for(question)
-        focus = topics(compact(question))
+        q = compact(question)
+        focus = topics(q)
         ancestor = ANCESTOR_TOPIC in focus
         entries = [entry for entry in self.entries if (entry.doc == ANCESTOR_DOC) == ancestor]
+        preferred = ancestor_reference(q) if ancestor else None
         if ancestor:
             terms = [term for term in terms if term != ANCESTOR_TOPIC]
-            if not terms:
+            if not terms and preferred not in self.by_id:
                 return [(0, 0, entry) for entry in entries[:limit]]
         scores = [0.0] * len(entries)
         hits = [set() for _ in scores]
@@ -350,9 +380,6 @@ class Library:
             for i, coefficient in found:
                 scores[i] += coefficient * idf
                 hits[i].add(term)
-        q = compact(question)
-        preferred = next((id for pattern, id in ANCESTOR_REFERENCES
-                          if ancestor and id in self.by_id and re.search(pattern, q)), None)
         ranked = []
         for i, e in enumerate(entries):
             if e.data["id"] == preferred:
@@ -376,28 +403,37 @@ class Library:
     def ask_ancestor(self, question, notes):
         followups = [f"{ANCESTOR_TOPIC} {detail}" for detail in ("신청 자격", "구비서류", "온라인 신청", "접수 방법")]
         result = {"topic": ANCESTOR_TOPIC, "status": "insufficient", "notes": notes,
-                  "sources": [], "followups": followups}
+                  "basis": "manual", "sources": [], "followups": followups}
         if not self.ancestor_manifest:
-            result["answer"] = ("매뉴얼 색인 파일을 읽을 수 없습니다. 매뉴얼을 다시 등록해 주세요."
-                                if self.ancestor_index_invalid else
-                                "조상땅찾기 업무 매뉴얼이 등록된 로컬 실행 환경에서 확인할 수 있습니다.")
-            result["followups"] = []
+            reference = ancestor_reference(compact(question))
+            guidance = public_ancestor_guidance(reference) if reference else None
+            if guidance is None:
+                answer, sources = public_ancestor_guidance(None)
+                answer = "공개 안내에서 질문하신 세부 조건의 적용 여부는 확인하기 어렵습니다.\n\n" + answer
+                status = "related"
+            else:
+                answer, sources = guidance
+                status = "matched"
+            result.update(basis="public", status=status, answer=answer, sources=sources)
+            if self.ancestor_index_invalid:
+                notes.append("등록된 매뉴얼 색인을 읽을 수 없어 공식 민원 안내를 참고했습니다.")
             return result
         notes.append("2022년 11월 매뉴얼 기준입니다. 실제 신청에 적용할 때는 현행 법령과 접수기관 안내를 확인하세요.")
         terms = [term for term in terms_for(question) if term != ANCESTOR_TOPIC]
         ranked = self.search(question, limit=4)
-        if not ranked:
-            result["answer"] = "매뉴얼에서 관련 항목을 찾지 못했습니다. 신청 자격, 구비서류, 접수 방법처럼 확인할 내용을 적어 주세요."
+        if not ranked or ranked[0][1] < .34:
+            overview = self.by_id.get("ancestor-overview")
+            result["answer"] = "매뉴얼에서 질문과 일치하는 세부 조건을 찾기 어렵습니다. 신청 자격, 구비서류, 접수 방법 중 확인할 내용을 선택해 주세요."
+            if overview:
+                result["answer"] = (overview.data.get("answer") or overview.data["body"]) + "\n\n" + result["answer"]
+                result["status"] = "related"
+                result["sources"] = [self.source(overview, ())]
             return result
-        top, coverage, first = ranked[0]
+        top, _, first = ranked[0]
         matches = [entry for score, _, entry in ranked if score >= top * .65][:3]
         if first.data["id"] == "ancestor-name-search" and "ancestor-faq-56" in self.by_id:
             matches = [first, self.by_id["ancestor-faq-56"]]
         result["sources"] = [self.source(entry, terms) for entry in matches]
-        if not terms or coverage < .34:
-            result["status"] = "related"
-            result["answer"] = "확인이 필요한 업무를 선택하면 해당 매뉴얼 항목과 수록 쪽수를 볼 수 있습니다."
-            return result
         row = first.data
         answer = row.get("answer")
         result["status"] = "matched" if answer else "related"

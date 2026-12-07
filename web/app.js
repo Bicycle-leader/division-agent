@@ -47,18 +47,21 @@ function pdfLink(value) {
   return "";
 }
 
-function officialLawLink(value) {
+function officialLink(value, allowedHost) {
   if (typeof value !== "string") return "";
   try {
     const url = new URL(value);
-    const officialHost = url.hostname === "law.go.kr" || url.hostname.endsWith(".law.go.kr");
-    if (url.protocol === "https:" && officialHost && !url.username && !url.password && !url.port) {
+    if (url.protocol === "https:" && allowedHost(url.hostname) && !url.username && !url.password && !url.port) {
       return url.href;
     }
   } catch {
     // Unavailable or malformed links still leave the quoted text visible.
   }
   return "";
+}
+
+function officialLawLink(value) {
+  return officialLink(value, (host) => host === "law.go.kr" || host.endsWith(".law.go.kr"));
 }
 
 function setLink(link, href) {
@@ -85,7 +88,6 @@ async function loadDocuments() {
     if (!Array.isArray(result.documents)) throw new Error();
     byId("hosted-notice").hidden = result.mode !== "hosted";
     const hasManual = result.documents.some((doc) => doc.id === "ancestor");
-    byId("ancestor-example").hidden = !hasManual;
     byId("manual-nav").hidden = !hasManual;
     documents.clear();
     container.replaceChildren();
@@ -271,6 +273,18 @@ async function loadManual(id) {
 }
 
 function renderSource(source, index) {
+  if (source.doc === "ancestor-public") {
+    const item = element("p", "legal-note");
+    const url = officialLink(source.url, (host) => ["kgeop.go.kr", "www.gov.kr", "www.law.go.kr"].includes(host));
+    if (url) {
+      const link = element("a", "source-link", source.title + " ↗");
+      setLink(link, url);
+      item.append(link);
+    } else {
+      item.textContent = source.title;
+    }
+    return item;
+  }
   const box = element("details", "source");
   box.open = index === 0;
   const summary = element("summary");
@@ -375,11 +389,12 @@ function renderAnswer(question, jurisdiction, reply) {
   card.append(heading);
   if (jurisdiction) card.append(element("p", "answer-jurisdiction", "확인 대상 소재지 · " + jurisdiction));
   const ancestor = reply.topic === "조상땅찾기";
-  if (reply.legal && typeof reply.legal === "object" && !(ancestor && reply.legal.status === "not_applicable")) {
-    card.append(renderLegal(reply.legal));
-  }
+  const publicGuidance = ancestor && reply.basis === "public";
+  const legal = reply.legal && typeof reply.legal === "object" ? reply.legal : undefined;
+  if (legal && !ancestor) card.append(renderLegal(legal));
   const historical = element("section", "case-result");
-  historical.append(element("h3", "", ancestor ? "조상땅찾기 민원업무매뉴얼" : "2022년 자료"),
+  const title = ancestor ? (publicGuidance ? "조상땅찾기 공식 안내" : "조상땅찾기 민원업무매뉴얼") : "2022년 자료";
+  historical.append(element("h3", "", title),
     element("span", "response-type", types[reply.status]),
     element("p", "answer-text", reply.answer));
   if (Array.isArray(reply.notes) && reply.notes.length) {
@@ -389,11 +404,12 @@ function renderAnswer(question, jurisdiction, reply) {
   }
   if (Array.isArray(reply.sources) && reply.sources.length) {
     const sources = element("div", "sources");
-    sources.append(element("h4", "", "수록 자료 근거"));
+    sources.append(element("h4", "", publicGuidance ? "공식 안내 출처" : "수록 자료 근거"));
     reply.sources.forEach((source, index) => sources.append(renderSource(source, index)));
     historical.append(sources);
   }
   card.append(historical);
+  if (ancestor && legal && legal.status !== "not_applicable") card.append(renderLegal(legal));
   if (Array.isArray(reply.followups) && reply.followups.length) {
     const followups = element("div", "followups");
     followups.append(element("h3", "", "이어서 검토할 질문"));
@@ -430,7 +446,6 @@ function showAnswer(question, jurisdiction, reply) {
   latest.replaceChildren(card);
   history.push({question});
   latest.hidden = false;
-  examples.hidden = true;
   reset.hidden = false;
   input.value = "";
   input.placeholder = "이어 묻고 싶은 내용이나 조건을 입력하세요.";
@@ -491,7 +506,7 @@ input.addEventListener("keydown", (event) => {
 examples.querySelectorAll(".example").forEach((button) => {
   button.addEventListener("click", () => {
     if (busy) return;
-    input.value = button.querySelector(".example-text").textContent;
+    input.value = button.dataset.question || button.querySelector(".example-text").textContent;
     form.requestSubmit();
   });
 });
@@ -503,7 +518,6 @@ reset.addEventListener("click", () => {
   latest.hidden = true;
   past.hidden = true;
   reset.hidden = true;
-  examples.hidden = false;
   input.value = "";
   jurisdictionInput.value = "";
   input.placeholder = initialPlaceholder;
