@@ -6,6 +6,7 @@ import re
 import unicodedata
 from urllib.parse import quote
 
+from building_regularization import ACT as REGULARIZATION_ACT, DECREE as REGULARIZATION_DECREE, START as REGULARIZATION_START
 from buan_ordinance import BUAN, BUAN_IN_QUESTION, BUAN_PLACE
 from law_registry import LawRegistry, LawRegistryError
 from law_topics import PLANNING_ORDINANCE, plan_laws
@@ -47,7 +48,8 @@ def article_link(name, number):
 
 
 def review_law(question, history=(), jurisdiction="", *, registry=None, attachment=None):
-    plan = plan_laws(question, history)
+    checked_on = registry.today if registry is not None else datetime.now(KOREA).date()
+    plan = plan_laws(question, history, today=checked_on)
     ordinances = plan.ordinances
     exact_articles = ()
     if attachment:
@@ -66,7 +68,6 @@ def review_law(question, history=(), jurisdiction="", *, registry=None, attachme
     if ordinances and not place:
         result["notes"].append("관할 조례 확인에는 소재 시·군·구가 필요합니다. 예) 전북특별자치도 부안군")
 
-    checked_on = datetime.now(KOREA).date()
     if registry is None:
         registry = LawRegistry(today=checked_on)
     if not registry.configured:
@@ -101,6 +102,8 @@ def review_law(question, history=(), jurisdiction="", *, registry=None, attachme
             api_failed = True
             found = []
         if isinstance(selection, dict):
+            if name in {REGULARIZATION_ACT, REGULARIZATION_DECREE}:
+                found = [source for source in found if source.get("effective_on", "") >= REGULARIZATION_START.isoformat()]
             matched = {str(source["article_number"]): source for source in found}
             for number, reason in selection.items():
                 if number in matched:

@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from ancestor_guidance import public_ancestor_guidance
+from building_regularization import building_reply, regularization_question
 from guidance import GUIDES, PROCEDURES, PROCESSING_TIMES
 
 ROOT = Path(__file__).resolve().parent
@@ -540,6 +541,12 @@ class Library:
         return {**{f: row.get(f, "") for f in SOURCE_FIELDS}, "doc": entry.doc, "excerpt": excerpt, "url": url}
 
     def ask(self, question, history=()):
+        regularization = regularization_question(question, history)
+        if regularization:
+            answer = building_reply(regularization)
+            if regularization != question:
+                answer["notes"].insert(0, "앞선 질문에서 이어서 검토한 주제 · " + answer["topic"])
+            return answer
         submitted = keyword_view(question)
         effective = contextualize(question, history)
         q = keyword_view(effective)

@@ -3,6 +3,7 @@ import json
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler
 
+from building_regularization import TOPIC as BUILDING_REGULARIZATION_TOPIC
 from buan_ordinance import buan_evidence
 from landqa import ANCESTOR_TOPIC, Library
 from law_review import review_law, select_jurisdiction
@@ -33,7 +34,9 @@ def read_question(headers, stream):
 def answer_question(library, question, history=(), jurisdiction=""):
     answer = library.ask(question, history)
     place = select_jurisdiction(question, jurisdiction)
-    attachment = buan_evidence(question, history, place) if answer.get("topic") != ANCESTOR_TOPIC else None
+    attachment = None
+    if answer.get("topic") not in {ANCESTOR_TOPIC, BUILDING_REGULARIZATION_TOPIC}:
+        attachment = buan_evidence(question, history, place)
     if attachment is None:
         answer["legal"] = review_law(question, history, jurisdiction)
         return answer

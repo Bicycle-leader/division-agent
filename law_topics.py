@@ -3,6 +3,7 @@
 import re
 from dataclasses import dataclass
 
+from building_regularization import regularization_question, regularization_statutes
 from landqa import ANCESTOR_TOPIC, ancestor_reference, contextualize, inferred_topics, keyword_view, topics
 
 
@@ -93,8 +94,11 @@ EXPLICIT_LAWS = {
 }
 
 
-def plan_laws(question: str, history=()) -> LawPlan:
+def plan_laws(question: str, history=(), *, today=None) -> LawPlan:
     """Choose candidate articles, leaving applicability to the retrieved text and facts."""
+    regularization = regularization_question(question, history)
+    if regularization:
+        return LawPlan(tuple(StatuteQuery(*item) for item in regularization_statutes(regularization, today=today)))
     value = keyword_view(contextualize(question, history))
     if re.search(r"파일분할|압축분할|주식분할|재산분할|기업합병|회사합병|법인합병|흡수합병", value):
         if not re.search(r"토지|필지|지목|지번|등기원인", value):

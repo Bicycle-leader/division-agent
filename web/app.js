@@ -281,6 +281,7 @@ async function loadManual(id) {
 }
 
 function renderSource(source, index) {
+  if (source.doc === "building-official") return renderLegalSource(source, index);
   if (source.doc === "ancestor-public") {
     const item = element("p", "official-source");
     const url = officialLink(source.url, (host) => ["kgeop.go.kr", "www.gov.kr", "www.law.go.kr"].includes(host));
@@ -320,20 +321,26 @@ function renderSource(source, index) {
 function renderLegalSource(source, index) {
   const box = element("details", "source");
   box.open = index === 0;
+  const building = source.doc === "building-official";
   const title = [source.title, source.article].filter(Boolean).join(" ");
   const summary = element("summary", "", title || "관련 조문");
   const kinds = {"ordinance-annex": "공식 별표", "ordinance-attachment": "첨부 조례", ordinance: "관할 조례"};
-  const meta = [kinds[source.kind] || "국가 법령"];
+  const meta = [building ? source.kind || "공식 자료" : kinds[source.kind] || "국가 법령"];
   if (source.jurisdiction) meta.push(source.jurisdiction);
-  const effectiveLabel = source.effective_basis || "시행일";
-  meta.push(effectiveLabel + (source.effective_on ? " " + source.effective_on : " 미확인"));
+  if (!building || source.effective_on || source.effective_basis) {
+    const effectiveLabel = source.effective_basis || "시행일";
+    meta.push(effectiveLabel + (source.effective_on ? " " + source.effective_on : " 미확인"));
+  }
   summary.append(element("span", "source-meta", meta.join(" · ")));
   box.append(summary);
   if (source.relevance) box.append(element("p", "legal-relevance", source.relevance));
   if (source.excerpt) box.append(element("blockquote", "", source.excerpt));
-  const url = officialLawLink(source.url);
+  const url = building
+    ? officialLink(source.url, (host) => ["law.go.kr", "www.law.go.kr", "molit.go.kr", "www.molit.go.kr"].includes(host))
+    : officialLawLink(source.url);
   if (url) {
-    const link = element("a", "source-link", "국가법령정보센터 원문 ↗");
+    const publisher = new URL(url).hostname.endsWith("molit.go.kr") ? "국토교통부" : "국가법령정보센터";
+    const link = element("a", "source-link", publisher + " 원문 ↗");
     setLink(link, url);
     link.setAttribute("aria-label", (title || "관련 조문") + " 원문 열기 (새 창)");
     box.append(link);
@@ -420,11 +427,14 @@ function renderAnswer(question, jurisdiction, reply) {
   const body = element("div", "answer-body");
   card.append(questionBlock, body);
   const ancestor = reply.topic === "조상땅찾기";
+  const building = reply.basis === "building-special-act";
   const legal = reply.legal && typeof reply.legal === "object" ? reply.legal : undefined;
   const sources = Array.isArray(reply.sources) ? reply.sources : [];
   const summary = element("section", "answer-section case-result");
   summary.append(element("h3", "", "답변 요지"));
-  if (reply.basis === "ordinance-attachment") {
+  if (building) {
+    summary.append(element("p", "answer-basis", "특정건축물정리법 기준"));
+  } else if (reply.basis === "ordinance-attachment") {
     summary.append(element("p", "answer-basis", "첨부 조례 기준"));
   } else if (sources.length) {
     const title = ancestor
@@ -452,7 +462,7 @@ function renderAnswer(question, jurisdiction, reply) {
   if (Array.isArray(reply.ordinance?.sources) && reply.ordinance.sources.length) body.append(renderOrdinance(reply.ordinance));
   if (sources.length) {
     const references = element("section", "answer-section sources");
-    references.append(element("h3", "", "참고 자료"));
+    references.append(element("h3", "", building ? "공식 법령 근거" : "참고 자료"));
     sources.forEach((source, index) => references.append(renderSource(source, index)));
     body.append(references);
   }

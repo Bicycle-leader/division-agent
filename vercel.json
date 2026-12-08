@@ -5,7 +5,7 @@
   "outputDirectory": "web",
   "functions": {
     "api/*.py": {
-      "includeFiles": "{data/*.json,ancestor_guidance.py,buan_ordinance.py,landqa.py,guidance.py,landqa_http.py,law_review.py,law_registry.py,law_topics.py}",
+      "includeFiles": "{data/*.json,ancestor_guidance.py,building_regularization.py,buan_ordinance.py,landqa.py,guidance.py,landqa_http.py,law_review.py,law_registry.py,law_topics.py}",
       "excludeFiles": "{scripts/**,tests/**,web/**,.local-data/**}"
     }
   }
