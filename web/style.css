@@ -129,6 +129,7 @@ a.document:hover .doc-title { color: var(--blue); text-decoration: underline; }
 .answer-section h3 { margin-bottom: 8px; }
 .answer-basis { margin-bottom: 8px; color: var(--blue); font-size: 13px; font-weight: bold; }
 .answer-text { white-space: pre-wrap; line-height: 1.8; }
+.primary-references { margin-top: 13px; }
 .review-list, .answer-notes ul { margin: 0; padding-left: 21px; }
 .review-list li + li, .answer-notes li + li { margin-top: 7px; }
 .review-list li { white-space: pre-wrap; }
@@ -148,6 +149,8 @@ a.document:hover .doc-title { color: var(--blue); text-decoration: underline; }
 .source-meta { font-weight: normal; }
 .source blockquote { max-height: 25em; margin: 4px 0 8px; padding: 6px 11px; overflow: auto; border-left: 3px solid #a0b9dc; background: #f7f9fd; color: #34455f; font-size: 14px; white-space: pre-wrap; }
 .source-link { font-size: 13px; font-weight: bold; }
+.decision-group { margin-top: 14px; }
+.decision-summary { margin: 3px 0 8px; color: #34455f; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .official-source { margin-top: 7px; }
 .followup { display: block; width: 100%; min-height: 42px; margin-block: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; color: var(--blue); font-size: 14px; font-weight: bold; text-align: left; }
 .followup:hover { background: var(--tint); }

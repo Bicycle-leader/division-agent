@@ -66,6 +66,12 @@ function officialLawLink(value) {
   return officialLink(value, (host) => host === "law.go.kr" || host.endsWith(".law.go.kr"));
 }
 
+const decisionDomains = ["law.go.kr", "scourt.go.kr", "ccourt.go.kr", "molit.go.kr", "acrc.go.kr", "epeople.go.kr"];
+
+function officialDecisionLink(value) {
+  return officialLink(value, (host) => decisionDomains.some((domain) => host === domain || host.endsWith("." + domain)));
+}
+
 function setLink(link, href) {
   link.href = href;
   link.target = "_blank";
@@ -400,6 +406,56 @@ function renderLegal(legal) {
   return block;
 }
 
+function renderDecision(record, open) {
+  const box = element("details", "source decision");
+  box.open = open;
+  const summary = element("summary", "", record.title);
+  const meta = [record.agency, record.date, record.number, record.summary_kind].filter((value) => typeof value === "string" && value.trim());
+  if (meta.length) summary.append(element("span", "source-meta", meta.join(" · ")));
+  box.append(summary);
+  if (typeof record.summary === "string" && record.summary.trim()) {
+    box.append(element("p", "decision-summary", record.summary));
+  }
+  const url = officialDecisionLink(record.url);
+  if (url) {
+    const link = element("a", "source-link", "공식 원문 열기 ↗");
+    setLink(link, url);
+    link.setAttribute("aria-label", record.title + " 공식 원문 열기 (새 창)");
+    box.append(link);
+  }
+  return box;
+}
+
+function renderDecisions(decisions) {
+  const block = element("section", "answer-section decision-result");
+  block.append(element("h3", "", "관련 판례·결정·질의회신"));
+  const lookupDate = typeof decisions.checked_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(decisions.checked_on)
+    ? "공식 조회일 " + decisions.checked_on : "";
+  if (lookupDate) block.append(element("p", "legal-state", lookupDate));
+  if (typeof decisions.message === "string" && decisions.message.trim()) {
+    block.append(element("p", "legal-note", decisions.message.trim()));
+  }
+  const records = decisions.records.filter((record) => record && typeof record.title === "string" && record.title.trim());
+  const types = [
+    ["precedent", "판례"],
+    ["constitutional", "헌재 결정례"],
+    ["molit", "국토부 질의회신"],
+    ["acrc", "권익위 의결"]
+  ];
+  let found = false;
+  for (const [type, title] of types) {
+    const matches = records.filter((record) => record.type === type);
+    if (!matches.length) continue;
+    const group = element("section", "decision-group");
+    group.append(element("h4", "", title));
+    matches.forEach((record, index) => group.append(renderDecision(record, index === 0)));
+    block.append(group);
+    found = true;
+  }
+  if (!found) block.append(element("p", "legal-note", "이 질문과 관련된 자료를 찾지 못했습니다."));
+  return block;
+}
+
 function textList(items, className) {
   if (!Array.isArray(items)) return null;
   const list = element("ul", className);
@@ -428,13 +484,15 @@ function renderAnswer(question, jurisdiction, reply) {
   card.append(questionBlock, body);
   const ancestor = reply.topic === "조상땅찾기";
   const building = reply.basis === "building-special-act";
+  const ordinanceBasis = reply.basis === "ordinance-attachment";
+  const ordinance = Array.isArray(reply.ordinance?.sources) && reply.ordinance.sources.length ? reply.ordinance : null;
   const legal = reply.legal && typeof reply.legal === "object" ? reply.legal : undefined;
   const sources = Array.isArray(reply.sources) ? reply.sources : [];
   const summary = element("section", "answer-section case-result");
   summary.append(element("h3", "", "답변 요지"));
   if (building) {
     summary.append(element("p", "answer-basis", "특정건축물정리법 기준"));
-  } else if (reply.basis === "ordinance-attachment") {
+  } else if (ordinanceBasis) {
     summary.append(element("p", "answer-basis", "첨부 조례 기준"));
   } else if (sources.length) {
     const title = ancestor
@@ -443,6 +501,13 @@ function renderAnswer(question, jurisdiction, reply) {
     summary.append(element("p", "answer-basis", title));
   }
   summary.append(element("p", "answer-text", reply.answer));
+  if (sources.length) {
+    const references = element("div", "primary-references");
+    const title = building ? "공식 법령 근거" : reply.basis === "public" ? "공식 안내 근거" : "주요 자료 근거";
+    references.append(element("h4", "", title));
+    sources.forEach((source, index) => references.append(renderSource(source, index)));
+    summary.append(references);
+  }
   body.append(summary);
   const reviewList = textList(reply.review, "review-list");
   if (reviewList) {
@@ -458,14 +523,10 @@ function renderAnswer(question, jurisdiction, reply) {
     notes.append(element("h3", "", "확인 사항"), panel);
     body.append(notes);
   }
+  if (ordinance && ordinanceBasis) body.append(renderOrdinance(ordinance));
+  if (Array.isArray(reply.decisions?.records)) body.append(renderDecisions(reply.decisions));
   if (legal && legal.status !== "not_applicable") body.append(renderLegal(legal));
-  if (Array.isArray(reply.ordinance?.sources) && reply.ordinance.sources.length) body.append(renderOrdinance(reply.ordinance));
-  if (sources.length) {
-    const references = element("section", "answer-section sources");
-    references.append(element("h3", "", building ? "공식 법령 근거" : "참고 자료"));
-    sources.forEach((source, index) => references.append(renderSource(source, index)));
-    body.append(references);
-  }
+  if (ordinance && !ordinanceBasis) body.append(renderOrdinance(ordinance));
   if (Array.isArray(reply.followups) && reply.followups.length) {
     const followups = element("section", "answer-section followups");
     followups.append(element("h3", "", "이어서 검토할 질문"));
@@ -531,7 +592,7 @@ async function ask(event) {
   }
   setBusy(true);
   message.className = "message";
-  message.textContent = "관련 법령과 수록 사례를 찾고 있습니다.";
+  message.textContent = "업무 자료와 관련 근거를 찾고 있습니다.";
   try {
     const response = await fetch("/api/ask", {
       method: "POST",

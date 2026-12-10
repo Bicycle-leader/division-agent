@@ -17,6 +17,7 @@ API_ROOT = ORIGIN + "/DRF/"
 MAX_RESPONSE_BYTES = 4_000_000
 REQUEST_TIMEOUT_SECONDS = 2.5
 SEOUL_TIME = timezone(timedelta(hours=9))
+DECISION_TARGETS = {"prec", "detc", "molitCgmExpc", "acr"}
 
 
 class LawRegistryError(Exception):
@@ -243,6 +244,17 @@ class LawRegistry:
 
     def statute(self, title, article):
         return next(iter(self.statutes(title, (article,))), None)
+
+    def decision_listing(self, target, **options):
+        if target not in DECISION_TARGETS:
+            raise ValueError("지원하지 않는 공식 결정 자료입니다.")
+        sort = "efdes" if target == "detc" else "ddes"
+        return self._request("lawSearch.do", target=target, search="1", display="5", sort=sort, **options)
+
+    def decision_detail(self, target, serial):
+        if target not in DECISION_TARGETS or not _valid_id(serial):
+            raise ValueError("공식 결정 자료 번호를 확인해 주세요.")
+        return self._request("lawService.do", target=target, ID=serial)
 
     def statutes(self, title, articles):
         requested = dict.fromkeys(key for article in articles if (key := _article_number(article)))

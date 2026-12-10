@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler
 
 from building_regularization import TOPIC as BUILDING_REGULARIZATION_TOPIC
 from buan_ordinance import buan_evidence
+from decision_review import review_decisions
 from landqa import ANCESTOR_TOPIC, Library
 from law_review import review_law, select_jurisdiction
 
@@ -33,6 +34,9 @@ def read_question(headers, stream):
 
 def answer_question(library, question, history=(), jurisdiction=""):
     answer = library.ask(question, history)
+    decisions = review_decisions(question, history)
+    if decisions is not None:
+        answer["decisions"] = decisions
     place = select_jurisdiction(question, jurisdiction)
     attachment = None
     if answer.get("topic") not in {ANCESTOR_TOPIC, BUILDING_REGULARIZATION_TOPIC}:
