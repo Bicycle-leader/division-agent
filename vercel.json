@@ -5,7 +5,7 @@
   "outputDirectory": "web",
   "functions": {
     "api/*.py": {
-      "includeFiles": "{data/*.json,acrc_original.py,ancestor_guidance.py,building_regularization.py,buan_ordinance.py,decision_original.py,decision_review.py,law_original_text.py,molit_public.py,landqa.py,guidance.py,landqa_http.py,law_review.py,law_registry.py,law_topics.py}",
+      "includeFiles": "{data/*.json,acrc_original.py,ancestor_guidance.py,building_regularization.py,buan_ordinance.py,decision_original.py,decision_review.py,decision_topics.py,law_original_text.py,molit_public.py,landqa.py,guidance.py,landqa_http.py,law_review.py,law_registry.py,law_topics.py}",
       "excludeFiles": "{scripts/**,tests/**,web/**,.local-data/**}"
     }
   }

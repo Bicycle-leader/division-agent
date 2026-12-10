@@ -4,12 +4,12 @@ from functools import lru_cache
 from io import BytesIO
 import re
 from time import monotonic
-from urllib.parse import unquote, urlencode, urlsplit
+from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from acrc_original import read_acrc_original
 from decision_review import _bundled, _public_link
-from law_original_text import read_law_original
+from law_original_text import LinkedTaxOriginal, read_law_original
 
 
 ORIGINAL_PATH = "/api/decision-original"
@@ -27,6 +27,10 @@ _ID = re.compile(r"(?:online-)?(precedent|constitutional|molit|acrc)-([0-9]{1,12
 
 class OriginalUnavailable(ValueError):
     """A recognized document is unavailable in the embedded reader."""
+
+    def __init__(self, message, *, alternate_url=""):
+        super().__init__(message)
+        self.alternate_url = alternate_url
 
 
 def _allowed(url):
@@ -70,9 +74,7 @@ def _resolve(record_id):
         return None
     kind = match[1] or match[3]
     serial = match[2] or match[4]
-    if kind == "acrc":
-        return kind, "https://www.law.go.kr/LSW/acrInfoP.do?" + urlencode({"acrSeq": serial})
-    return kind, _public_link(kind, serial, "", "")
+    return kind, _public_link(kind, serial)
 
 
 def _pdf_sections(body):
@@ -113,7 +115,13 @@ def _read_record(record_id, interval):
             if sections:
                 document["sections"] = sections
         return document
-    sections = read_law_original(kind, url, _fetch)
+    try:
+        sections = read_law_original(kind, url, _fetch)
+    except LinkedTaxOriginal:
+        raise OriginalUnavailable(
+            "국가법령정보센터의 국세청 원문 연결이 열리지 않습니다. 국세법령정보시스템에서 사건번호로 검색할 수 있습니다.",
+            alternate_url="https://taxlaw.nts.go.kr/is/USEISA001M.do",
+        ) from None
     if not sections:
         raise OriginalUnavailable("공식 사이트에서 원문 본문을 가져오지 못했습니다. 공식 원문 링크로 확인할 수 있습니다.")
     return {"kind": "text", "sections": sections}

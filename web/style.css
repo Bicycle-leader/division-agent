@@ -181,6 +181,7 @@ a.document:hover .doc-title { color: var(--blue); text-decoration: underline; }
 .decision-original-pdf { display: block; width: 100%; max-inline-size: 100%; height: clamp(340px, 65vh, 740px); border: 1px solid var(--line); background: var(--surface); }
 .decision-more { margin-top: 9px; }
 .decision-more > summary { padding: 5px 0; color: var(--decision-ink); font-size: 13px; font-weight: bold; }
+.decision-next { margin-top: 10px; }
 .official-source { margin-top: 7px; }
 .followup { display: block; width: 100%; min-height: 42px; margin-block: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; color: var(--blue); font-size: 14px; font-weight: bold; text-align: left; }
 .followup:hover { background: var(--tint); }

@@ -245,11 +245,15 @@ class LawRegistry:
     def statute(self, title, article):
         return next(iter(self.statutes(title, (article,))), None)
 
-    def decision_listing(self, target, **options):
+    def decision_listing(self, target, *, search=1, display=5, page=None, **options):
         if target not in DECISION_TARGETS:
             raise ValueError("지원하지 않는 공식 결정 자료입니다.")
+        if search not in {1, 2} or not 1 <= display <= 100 or (page is not None and page < 1):
+            raise ValueError("공식 자료 검색 범위나 페이지를 확인해 주세요.")
         sort = "efdes" if target == "detc" else "ddes"
-        return self._request("lawSearch.do", target=target, search="1", display="5", sort=sort, **options)
+        if page is not None:
+            options["page"] = str(page)
+        return self._request("lawSearch.do", target=target, search=str(search), display=str(display), sort=sort, **options)
 
     def decision_detail(self, target, serial):
         if target not in DECISION_TARGETS or not _valid_id(serial):

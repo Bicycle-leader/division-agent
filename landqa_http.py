@@ -91,7 +91,10 @@ class JsonHandler(BaseHTTPRequestHandler):
         try:
             document = decision_original(record_id)
         except OriginalUnavailable as error:
-            return self.send_json({"kind": "unavailable", "message": str(error)}, 502)
+            problem = {"kind": "unavailable", "message": str(error)}
+            if error.alternate_url:
+                problem["alternate_url"] = error.alternate_url
+            return self.send_json(problem, 502)
         except (OSError, ValueError):
             return self.send_json({"kind": "unavailable", "message": "공식 사이트에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요."}, 502)
         if not document:

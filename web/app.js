@@ -67,7 +67,7 @@ function officialLawLink(value) {
   return officialLink(value, (host) => host === "law.go.kr" || host.endsWith(".law.go.kr"));
 }
 
-const decisionDomains = ["law.go.kr", "scourt.go.kr", "ccourt.go.kr", "molit.go.kr", "acrc.go.kr", "epeople.go.kr"];
+const decisionDomains = ["law.go.kr", "scourt.go.kr", "ccourt.go.kr", "molit.go.kr", "acrc.go.kr", "epeople.go.kr", "taxlaw.nts.go.kr"];
 
 function officialDecisionLink(value) {
   return officialLink(value, (host) => decisionDomains.some((domain) => host === domain || host.endsWith("." + domain)));
@@ -514,11 +514,13 @@ function decisionOriginalReader(record) {
     status.setAttribute("role", "status");
     panel.replaceChildren(status);
     let message = "공식 원문을 불러오지 못했습니다. 다시 시도하거나 공식 사이트에서 확인하세요.";
+    let alternateUrl = "";
     try {
       const response = await fetch(decisionOriginalApi + "?" + new URLSearchParams({id: record.id}));
       const result = await response.json();
       if (result?.kind === "unavailable" && typeof result.message === "string" && result.message.trim()) {
         message = result.message;
+        alternateUrl = officialDecisionLink(result.alternate_url);
       }
       const content = response.ok ? decisionOriginalContent(result, record) : null;
       if (content) {
@@ -535,6 +537,11 @@ function decisionOriginalReader(record) {
     }
     if (!loaded) {
       status.textContent = message;
+      if (alternateUrl) {
+        const alternative = element("a", "source-link", "국세법령정보시스템에서 검색 ↗");
+        setLink(alternative, alternateUrl);
+        panel.append(alternative);
+      }
       const retry = element("button", "retry", "원문 다시 불러오기");
       retry.type = "button";
       retry.addEventListener("click", () => {
@@ -559,7 +566,8 @@ function renderDecision(record) {
   const box = element("details", "source decision");
   box.open = true;
   const summary = element("summary", "", record.title);
-  const meta = [record.agency, record.date, record.number, record.summary_kind].filter((value) => typeof value === "string" && value.trim());
+  const date = record.date && record.date_basis === "게시일" ? "게시일 " + record.date : record.date;
+  const meta = [record.agency, date, record.number, record.summary_kind].filter((value) => typeof value === "string" && value.trim());
   if (meta.length) summary.append(element("span", "source-meta", meta.join(" · ")));
   box.append(summary);
   if (typeof record.summary === "string" && record.summary.trim()) {
@@ -578,6 +586,27 @@ function renderDecision(record) {
   if (actions.childElementCount) box.append(actions);
   if (reader) box.append(reader.panel);
   return box;
+}
+
+function renderMoreDecisions(records) {
+  const more = element("details", "decision-more");
+  const next = element("button", "decision-original-toggle decision-next");
+  next.type = "button";
+  let shown = 0;
+  const appendPage = () => {
+    const page = records.slice(shown, shown + 15).map(renderDecision);
+    next.before(...page);
+    shown += page.length;
+    next.hidden = shown === records.length;
+    next.textContent = "다음 자료 보기 (" + (records.length - shown) + "건 남음)";
+    return page[0];
+  };
+  more.append(element("summary", "", "관련 자료 더 보기 (" + records.length + "건)"), next);
+  more.addEventListener("toggle", () => {
+    if (more.open && !shown) appendPage();
+  });
+  next.addEventListener("click", () => appendPage()?.querySelector("summary")?.focus());
+  return more;
 }
 
 function renderDecisions(decisions) {
@@ -602,14 +631,9 @@ function renderDecisions(decisions) {
     if (!matches.length) continue;
     const group = element("section", "decision-group");
     group.dataset.type = type;
-    group.append(element("h4", "", title));
+    group.append(element("h4", "", title + " · " + matches.length.toLocaleString("ko-KR") + "건"));
     for (const record of matches.slice(0, 3)) group.append(renderDecision(record));
-    if (matches.length > 3) {
-      const more = element("details", "decision-more");
-      more.append(element("summary", "", "관련 자료 더 보기 (" + (matches.length - 3) + "건)"));
-      for (const record of matches.slice(3)) more.append(renderDecision(record));
-      group.append(more);
-    }
+    if (matches.length > 3) group.append(renderMoreDecisions(matches.slice(3)));
     block.append(group);
     found = true;
   }

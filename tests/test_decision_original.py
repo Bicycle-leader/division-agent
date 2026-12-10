@@ -76,6 +76,14 @@ class DecisionOriginalTests(unittest.TestCase):
         self.assertEqual("unavailable", result["kind"])
         self.assertIn("공식 사이트", result["message"])
 
+    def test_tax_source_error_offers_official_search(self):
+        html = b'<img src="/LSW/assets/images/common/nts_prec_link_error.png" alt="">'
+        with patch("decision_original._fetch", return_value=(html, "text/html")):
+            code, _, result = request(HOSTED, "GET", ENDPOINT + "?id=online-precedent-123456")
+        self.assertEqual(502, code)
+        self.assertEqual("unavailable", result["kind"])
+        self.assertEqual("https://taxlaw.nts.go.kr/is/USEISA001M.do", result["alternate_url"])
+
     def test_public_live_record_uses_only_the_canonical_official_path(self):
         sections = [{"title": "회답", "text": "공식 회답입니다."}]
         with patch("decision_original.read_law_original", side_effect=lambda *_: sections) as read:

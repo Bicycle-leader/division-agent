@@ -8,9 +8,10 @@ from itertools import chain
 import json
 import re
 from time import monotonic
-from urllib.parse import parse_qs, quote, urlencode, urlsplit
+from urllib.parse import urlencode
 
-from landqa import ROOT, compact, contextualize, topics
+from decision_topics import COLLECTION_TERMS
+from landqa import ROOT, compact, contextualize, terms_for, topics
 from law_registry import LawRegistry, LawRegistryError, _clean_text, _official_date, _valid_id, _value
 
 
@@ -42,9 +43,17 @@ SEARCH_TOPICS = (
     ("특정건축물", r"특정건축물|(?:위반|무허가|불법).{0,10}(?:건축물|건축|증축).{0,10}(?:양성화|합법화|적법화)"),
     ("조상땅찾기", r"조상땅|안심상속|상속인.{0,12}(?:토지|지적전산자료).{0,8}(?:조회|공개)"),
     ("지목변경", r"지목(?:변경|정정)|지목을?.{0,7}(?:바꾸|바꿀|변경)|농지.{0,5}대지로"),
-    ("등록사항정정", r"등록사항.{0,3}정정|토지대장.{0,8}(?:오기|정정|오류)|지적공부.{0,8}정정"),
+    ("등록사항정정", r"등록사항.{0,3}정정|(?:토지대장|임야대장|지적도|임야도).{0,8}(?:오기|정정|오류)|지적공부.{0,8}정정|지적불부합|면적정정"),
     ("지적재조사", r"지적재조사|경계조정금|조정금"),
-    ("지적측량", r"지적측량|분할측량|경계복원|경계측량|지적도.{0,7}경계"),
+    ("지적확정측량", r"지적확정|환지.{0,10}(?:지적|필지)|토지개발사업.{0,10}지적"),
+    ("지적측량", r"지적측량|분할측량|경계복원|경계측량|적부심사"),
+    ("지적경계", r"지적경계|지적도.{0,7}경계|토지.{0,4}경계|경계점좌표등록부"),
+    ("등록말소", r"바다로된토지|지적공부.{0,6}말소|토지대장.{0,6}말소"),
+    ("축척변경", r"축척.{0,2}변경|축척.{0,7}청산"),
+    ("지적공부복구", r"(?:지적공부|토지대장|임야대장|지적도|임야도).{0,5}복구|토지조사부|임야조사부"),
+    ("소유자정리", r"토지소유자정리|지적공부.{0,7}소유자|토지대장.{0,7}소유자"),
+    ("지번변경", r"지번(?:변경|부여|정정)|지번.{0,5}바꾸"),
+    ("행정구역변경", r"행정구역.{0,4}(?:변경|정리)|(?:시군구|읍면동).{0,6}명칭변경"),
     ("토지합병", r"합병|합필|필지.{0,5}합치|근저당.{0,5}동의|연접지"),
     ("토지분할", r"분할|분필|맹지|필지.{0,5}나누|쪼개"),
     ("등록전환", r"등록전환|임야대장.{0,10}토지대장"),
@@ -53,13 +62,13 @@ SEARCH_TOPICS = (
     ("농지전용", r"농지전용|농지법|농업생산기반정비사업|경지정리"),
     ("산지전용", r"산지전용|산지관리법|보전산지"),
     ("건축허가", r"건축허가|접도|건축신고|건축조례"),
-    ("토지이동", r"토지이동|지적공부|지번변경|지번정정|토지소유자정리"),
+    ("토지이동", r"토지이동|지적공부|지적업무|지적(?=행정|관련|판례|결정|민원|질의)|지적법|지적소관청|공간정보의?구축및관리|필지정리"),
 )
-DOCKET = re.compile(r"(?<![0-9])(?:19[5-9][0-9]|20[0-9]{2}|[6-9][0-9])(?:헌[가나다라마바사아]|두|누|다|나|구합|구단|라|므)\d{1,7}(?![0-9])")
+DOCKET = re.compile(r"(?<![0-9])(?:19[0-9]{2}|20[0-9]{2}|[0-9]{2})(?:헌[가-하]|다카|카합|카단|재다|재두|두|누|다|나|구합|구단|구|라|므|마|허|추)\d{1,7}(?![0-9])")
 REQUEST_TYPES = {
     "constitutional": r"헌재|헌법재판소|헌법소원|위헌결정",
-    "precedent": r"(?:대법원|고등법원|지방법원).{0,8}판례|대법원판결",
-    "molit": r"(?=.*국토(?:교통)?부)(?=.*(?:회신|질의|해석))",
+    "precedent": r"(?:대법원|고등법원|지방법원).{0,8}판례|대법원판결|판례(?:만|목록)",
+    "molit": r"(?=.*국토(?:교통)?부)(?=.*(?:회신|질의|해석))|질의회신만",
     "acrc": r"권익위|고충민원의결",
 }
 CHANGE_OF_TOPIC = re.compile(r"회사합병|기업합병|파일분할|주식분할|재산분할|보험회사|\d{2,4}번출구")
@@ -67,8 +76,11 @@ CHANGE_OF_TOPIC = re.compile(r"회사합병|기업합병|파일분할|주식분�
 
 @lru_cache(maxsize=1)
 def _bundled():
-    return tuple(row for name in ("decisions_court.json", "decisions_agency.json")
-                 for row in json.loads((ROOT / "data" / name).read_text(encoding="utf-8")))
+    paths = ROOT / "data"
+    names = ("decisions_court.json", "decisions_agency.json", "decisions_court_expanded.json",
+             "decisions_agency_expanded.json", "decisions_api_expanded.json")
+    return tuple(row for name in names if (path := paths / name).is_file()
+                 for row in json.loads(path.read_text(encoding="utf-8")))
 
 
 @lru_cache(maxsize=1)
@@ -99,19 +111,24 @@ def _search_scope(question, history):
         phrases = ("조상땅찾기",)
     if not phrases and wanted == ("molit",) and re.search(r"최근|최신", request):
         phrases = ("지목변경", "토지분할")
+    browse = re.search(r"전체|전부|모든|목록", request)
+    if browse and (phrases == ("토지이동",) or (not phrases and re.search(r"판례|결정례|질의회신|의결", request))):
+        phrases = tuple(COLLECTION_TERMS)
     if not phrases:
         return None
-    return value, phrases[:2], wanted or tuple(FEEDS), ""
+    if len(phrases) > 1 and not browse:
+        phrases = tuple(phrase for phrase in phrases if phrase != "토지이동")
+    return value, phrases, wanted or tuple(FEEDS), ""
 
 
-def _public_link(kind, serial, title, number):
+def _public_link(kind, serial):
     if kind == "precedent":
         return ORIGIN + "/LSW/precInfoP.do?" + urlencode({"precSeq": serial})
     if kind == "constitutional":
         return ORIGIN + "/LSW/detcInfoP.do?" + urlencode({"detcSeq": serial})
     if kind == "molit":
         return ORIGIN + "/LSW/cgmExpcInfoP.do?" + urlencode({"cgmExpcDatSeq": serial, "ofiClsCd": "350102"})
-    return ORIGIN + "/" + quote("국민권익위원회", safe="") + "/" + quote(title, safe="") + "/" + quote(f"({number})", safe="()")
+    return ORIGIN + "/LSW/acrInfoP.do?" + urlencode({"acrSeq": serial})
 
 
 def _official_excerpt(value):
@@ -176,19 +193,22 @@ def _fetch_feed(registry, kind, queries, docket, today, deadline):
             agency = _value(row, feed.agency) if kind in {"precedent", "molit"} else feed.agency
             found.append({"id": f"online-{kind}-{serial}", "type": kind, "title": title, "number": number,
                           "agency": agency, "date": issued.isoformat(), "summary": summary,
-                          "summary_kind": "공식 자료 발췌", "url": _public_link(kind, serial, title, number)})
+                          "summary_kind": "공식 자료 발췌", "url": _public_link(kind, serial)})
             if len(found) == 3:
                 return found, not degraded
     return found, not degraded
 
 
-def _rank_bundled(value, queries, kinds, docket, today):
+def _rank_bundled(value, queries, kinds, docket, today, question):
     search = tuple(compact(term) for term in queries)
+    all_subjects = queries == tuple(COLLECTION_TERMS)
+    general = set(map(compact, COLLECTION_TERMS["토지이동"])) - set(search)
+    details = set(map(compact, terms_for(question))) - set(search) - general - {
+        "판례", "결정", "결정례", "의결", "질의회신", "판결", "전체", "목록",
+    }
     rows = []
     for row in _bundled():
         if row["type"] not in kinds or row["date"] > today.isoformat():
-            continue
-        if row["type"] == "molit" and row["date"] < MIN_MOLIT_DATE:
             continue
         if docket:
             if compact(row["number"]) == docket:
@@ -196,19 +216,19 @@ def _rank_bundled(value, queries, kinds, docket, today):
             continue
         title = compact(row["title"])
         tags = tuple(compact(term) for term in row["keywords"])
-        strong = sum(3 for term in search if term in title or any(term in tag for tag in tags))
-        direct = sum(min(len(tag), 8) for tag in tags if len(tag) >= 2 and tag in value)
-        if strong or direct >= 3:
-            rows.append((strong + direct, row))
+        strong = sum(5 if term in title else 2 if any(term in tag for tag in tags) else 0 for term in search)
+        direct = sum(min(len(tag), 8) for tag in tags if len(tag) >= 2 and tag in value and tag not in general)
+        if all_subjects or strong or direct >= 3:
+            detail = sum(3 for term in details if term and term in title)
+            curated = 3 if row.get("summary") and not row.get("summary_kind") else 0
+            rows.append((strong + direct + detail + curated, row))
     return rows
 
 
 def _identity(row):
-    if row["type"] == "molit":
-        serial = parse_qs(urlsplit(row["url"]).query).get("cgmExpcDatSeq", ())
-        if serial:
-            return "molit:" + serial[0]
-    return compact(row["number"])
+    if row["type"] == "acrc":
+        return compact(row["number"])
+    return row["id"].rsplit("-", 1)[-1]
 
 
 def review_decisions(question, history=(), *, registry=None, today=None):
@@ -218,7 +238,7 @@ def review_decisions(question, history=(), *, registry=None, today=None):
     value, queries, kinds, docket = scope
     today = today or datetime.now(SEOUL).date()
     registry = registry or _registry(today)
-    ranked = _rank_bundled(value, queries, kinds, docket, today)
+    ranked = _rank_bundled(value, queries, kinds, docket, today, question)
     records = []
     checked = 0
     public = not registry.configured and "molit" in kinds and not docket and (
@@ -226,7 +246,7 @@ def review_decisions(question, history=(), *, registry=None, today=None):
     )
     if registry.configured:
         deadline = monotonic() + 4.5
-        tasks = [LOOKUPS.submit(_fetch_feed, registry, kind, queries, docket, today, deadline) for kind in kinds]
+        tasks = [LOOKUPS.submit(_fetch_feed, registry, kind, queries[:2], docket, today, deadline) for kind in kinds]
         done, pending = wait(tasks, timeout=4.5)
         for task in pending:
             task.cancel()
@@ -252,14 +272,19 @@ def review_decisions(question, history=(), *, registry=None, today=None):
         live = sorted((row for row in records if row["type"] == kind), key=lambda row: row["date"], reverse=True)
         unique = {}
         for row in chain((item for _, item in matches), live):
-            unique.setdefault(_identity(row), {key: val for key, val in row.items() if key != "keywords"})
+            item = unique.setdefault(_identity(row), {key: val for key, val in row.items() if key != "keywords"})
+            if not item.get("summary") and row.get("summary"):
+                item["summary"] = row["summary"]
+                item.pop("summary_kind", None)
+                if row.get("summary_kind"):
+                    item["summary_kind"] = row["summary_kind"]
         selected = list(unique.values())
         if kind == "molit":
             selected.sort(key=lambda row: row["date"], reverse=True)
         by_kind.extend(selected)
 
     if not (registry.configured or public):
-        return {"records": by_kind, "status": "offline", "message": "수록한 공식 자료를 검색했습니다. 실시간 조회에는 국가법령정보센터 API 권한이 필요합니다."}
+        return {"records": by_kind, "status": "offline", "message": "공개 출처에서 수집한 자료를 검색했습니다. 실시간 추가 조회에는 국가법령정보센터 API 권한이 필요합니다."}
     if checked == len(kinds):
         return {"records": by_kind, "status": "verified", "checked_on": today.isoformat()}
     message = ("국토부 공개 자료와 수록 자료를 확인했습니다." if public and checked else

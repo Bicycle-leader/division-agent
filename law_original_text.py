@@ -17,6 +17,10 @@ _IGNORED = {"nav", "noscript", "script", "style", "template"}
 _SPACE = re.compile(r"\s+")
 
 
+class LinkedTaxOriginal(ValueError):
+    """The official index delegates the original to the National Tax Service."""
+
+
 def _readable_text(parts):
     lines = []
     for line in "".join(parts).splitlines():
@@ -143,4 +147,6 @@ def read_law_original(kind, source_url, fetch):
         if body.header:
             sections.append({"title": "공식 문서 정보", "text": body.header})
         return sections + body.sections
+    if kind == "precedent" and "/nts_prec_link_error.png" in html:
+        raise LinkedTaxOriginal
     return []
