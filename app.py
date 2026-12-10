@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from landqa import ANCESTOR_DOC, DOCUMENTS, ROOT, Library, terms_for
-from landqa_http import JsonHandler, answer_question
+from landqa_http import ORIGINAL_PATH, JsonHandler, answer_question
 
 DEFAULT_SOURCE_DIR = Path(r"D:\수수료 사례 캡처")
 ANCESTOR_INDEX = ROOT / ".local-data" / "ancestor.json"
@@ -58,6 +58,8 @@ def make_handler(library, originals):
             if path in ASSETS:
                 name, mime = ASSETS[path]
                 return self.send_data(200, (ROOT / "web" / name).read_bytes(), mime)
+            if path == ORIGINAL_PATH:
+                return self.send_decision_original()
             if path == "/api/status":
                 state = library.status()
                 for doc in state["documents"]:

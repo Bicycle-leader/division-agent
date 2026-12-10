@@ -2,9 +2,11 @@
 import json
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from building_regularization import TOPIC as BUILDING_REGULARIZATION_TOPIC
 from buan_ordinance import buan_evidence
+from decision_original import MAX_BYTES, ORIGINAL_PATH, OriginalUnavailable, decision_original
 from decision_review import review_decisions
 from landqa import ANCESTOR_TOPIC, Library
 from law_review import review_law, select_jurisdiction
@@ -75,6 +77,49 @@ class JsonHandler(BaseHTTPRequestHandler):
 
     def send_json(self, obj, status=200):
         self.send_data(status, json.dumps(obj, ensure_ascii=False).encode(), "application/json")
+
+    def send_decision_original(self):
+        try:
+            query = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=2)
+            record_id, = query.get("id", [])
+            kind, = query.get("format", [""])
+            if kind not in {"", "pdf"} or set(query) - {"id", "format"}:
+                raise ValueError
+        except ValueError:
+            return self.send_json({"kind": "unavailable", "message": "열람할 자료 번호를 확인해 주세요."}, 400)
+
+        try:
+            document = decision_original(record_id)
+        except OriginalUnavailable as error:
+            return self.send_json({"kind": "unavailable", "message": str(error)}, 502)
+        except (OSError, ValueError):
+            return self.send_json({"kind": "unavailable", "message": "공식 사이트에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요."}, 502)
+        if not document:
+            return self.send_json({"kind": "unavailable", "message": "열람할 자료를 찾을 수 없습니다."}, 404)
+        if document["kind"] == "pdf":
+            if kind != "pdf":
+                url = ORIGINAL_PATH + "?" + urlencode({"id": record_id, "format": "pdf"})
+                return self.send_json({"kind": "pdf", "url": url})
+            body = document["body"]
+            if not body.startswith(b"%PDF-") or len(body) > MAX_BYTES:
+                return self.send_json({"kind": "unavailable", "message": "PDF 원문을 화면에서 열 수 없습니다."}, 502)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Disposition", "inline")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "SAMEORIGIN")
+            self.send_header("Cache-Control", "private, max-age=300")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return
+        if kind == "pdf":
+            return self.send_json({"kind": "unavailable", "message": "PDF 형식의 원문이 아닙니다."}, 404)
+        raw = json.dumps(document, ensure_ascii=False).encode()
+        if len(raw) > MAX_BYTES:
+            return self.send_json({"kind": "unavailable", "message": "원문은 공식 사이트에서 열 수 있습니다."}, 502)
+        return self.send_data(200, raw, "application/json")
 
     def send_answer(self, library, originals):
         try:

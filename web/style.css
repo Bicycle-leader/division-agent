@@ -149,8 +149,22 @@ a.document:hover .doc-title { color: var(--blue); text-decoration: underline; }
 .source-meta { font-weight: normal; }
 .source blockquote { max-height: 25em; margin: 4px 0 8px; padding: 6px 11px; overflow: auto; border-left: 3px solid #a0b9dc; background: #f7f9fd; color: #34455f; font-size: 14px; white-space: pre-wrap; }
 .source-link { font-size: 13px; font-weight: bold; }
-.decision-group { margin-top: 14px; }
+.decision-group { --decision-ink: #174d87; --decision-tint: #eaf2fc; margin-top: 14px; }
+.decision-group[data-type="constitutional"] { --decision-ink: #63378c; --decision-tint: #f4edf9; }
+.decision-group[data-type="molit"] { --decision-ink: #075e54; --decision-tint: #e9f5f2; }
+.decision-group[data-type="acrc"] { --decision-ink: #864311; --decision-tint: #fcf1e6; }
+.decision-group > h4 { width: fit-content; padding: 3px 9px; border-inline-start: 3px solid var(--decision-ink); border-radius: 4px; background: var(--decision-tint); color: var(--decision-ink); }
+.decision > summary { color: var(--decision-ink); }
+.decision > summary:hover { color: var(--decision-ink); text-decoration: underline; text-underline-offset: 3px; }
 .decision-summary { margin: 3px 0 8px; color: #34455f; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.decision-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; }
+.decision-original-toggle { min-height: 36px; padding: 4px 10px; border: 1px solid var(--field-line); border-radius: 6px; color: var(--blue); font-size: 13px; font-weight: bold; }
+.decision-original-toggle:hover, .decision-original-toggle[aria-expanded="true"] { background: var(--tint); }
+.decision-original { margin-top: 9px; padding: 12px; border: 1px solid var(--line); border-radius: 7px; background: #f7f9fd; }
+.decision-original-section + .decision-original-section { margin-top: 12px; }
+.decision-original-section h5 { margin: 0 0 4px; font-size: 14px; }
+.decision-original-section p { font-size: 14px; line-height: 1.75; white-space: pre-wrap; }
+.decision-original-pdf { display: block; width: 100%; height: clamp(340px, 65vh, 740px); border: 1px solid var(--line); background: var(--surface); }
 .official-source { margin-top: 7px; }
 .followup { display: block; width: 100%; min-height: 42px; margin-block: 6px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; color: var(--blue); font-size: 14px; font-weight: bold; text-align: left; }
 .followup:hover { background: var(--tint); }

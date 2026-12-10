@@ -28,6 +28,7 @@ const history = [];
 let busy = false;
 let manualRequest;
 let qaPosition;
+let decisionOriginalCount = 0;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -406,6 +407,108 @@ function renderLegal(legal) {
   return block;
 }
 
+const decisionOriginalApi = "/api/decision-original";
+
+function decisionPdfUrl(value, id) {
+  if (typeof value !== "string") return "";
+  try {
+    const url = new URL(value, window.location.origin);
+    const params = url.searchParams;
+    if (url.origin === window.location.origin && url.pathname === decisionOriginalApi &&
+        !url.username && !url.password && params.get("id") === id && params.get("format") === "pdf" &&
+        Array.from(params.keys()).length === 2) return url.href;
+  } catch {
+    // An unusable PDF address leaves the official website link available.
+  }
+  return "";
+}
+
+function decisionOriginalContent(result, record) {
+  if (result?.kind === "text" && Array.isArray(result.sections)) {
+    const content = document.createDocumentFragment();
+    for (const section of result.sections) {
+      if (typeof section?.text !== "string" || !section.text.trim()) continue;
+      const block = element("section", "decision-original-section");
+      if (typeof section.title === "string" && section.title.trim()) block.append(element("h5", "", section.title));
+      block.append(element("p", "", section.text));
+      content.append(block);
+    }
+    return content.childElementCount ? content : null;
+  }
+  if (result?.kind === "pdf") {
+    const url = decisionPdfUrl(result.url, record.id);
+    if (url) {
+      const frame = element("iframe", "decision-original-pdf");
+      frame.title = record.title + " PDF 원문";
+      frame.referrerPolicy = "no-referrer";
+      frame.src = url;
+      return frame;
+    }
+  }
+  return null;
+}
+
+function decisionOriginalReader(record) {
+  const toggle = element("button", "decision-original-toggle", "페이지에서 원문 보기");
+  const panel = element("div", "decision-original");
+  panel.id = "decision-original-" + (++decisionOriginalCount);
+  panel.hidden = true;
+  panel.setAttribute("role", "region");
+  panel.setAttribute("aria-label", record.title + " 원문");
+  toggle.type = "button";
+  toggle.setAttribute("aria-controls", panel.id);
+  toggle.setAttribute("aria-expanded", "false");
+  let loading = false;
+  let loaded = false;
+
+  async function load() {
+    if (loaded || loading) return;
+    loading = true;
+    const status = element("p", "legal-note", "공식 원문을 불러오는 중입니다.");
+    status.setAttribute("role", "status");
+    panel.replaceChildren(status);
+    let message = "공식 원문을 불러오지 못했습니다. 다시 시도하거나 공식 원문 링크를 이용하세요.";
+    try {
+      const response = await fetch(decisionOriginalApi + "?" + new URLSearchParams({id: record.id}));
+      const result = await response.json();
+      if (result?.kind === "unavailable" && typeof result.message === "string" && result.message.trim()) {
+        message = result.message;
+      }
+      const content = response.ok ? decisionOriginalContent(result, record) : null;
+      if (content) {
+        panel.replaceChildren(content);
+        if (typeof result.message === "string" && result.message.trim()) {
+          panel.prepend(element("p", "legal-note", result.message));
+        }
+        loaded = true;
+      }
+    } catch {
+      // Keep the original link and retry available during a network failure.
+    } finally {
+      loading = false;
+    }
+    if (!loaded) {
+      status.textContent = message;
+      const retry = element("button", "retry", "원문 다시 불러오기");
+      retry.type = "button";
+      retry.addEventListener("click", () => {
+        toggle.focus();
+        load();
+      });
+      panel.append(retry);
+    }
+  }
+
+  toggle.addEventListener("click", () => {
+    const open = panel.hidden;
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = open ? "원문 접기" : "페이지에서 원문 보기";
+    if (open) load();
+  });
+  return {toggle, panel};
+}
+
 function renderDecision(record, open) {
   const box = element("details", "source decision");
   box.open = open;
@@ -416,13 +519,18 @@ function renderDecision(record, open) {
   if (typeof record.summary === "string" && record.summary.trim()) {
     box.append(element("p", "decision-summary", record.summary));
   }
+  const actions = element("div", "decision-actions");
+  const reader = typeof record.id === "string" && /^[a-z0-9-]{1,80}$/.test(record.id) ? decisionOriginalReader(record) : null;
+  if (reader) actions.append(reader.toggle);
   const url = officialDecisionLink(record.url);
   if (url) {
     const link = element("a", "source-link", "공식 원문 열기 ↗");
     setLink(link, url);
     link.setAttribute("aria-label", record.title + " 공식 원문 열기 (새 창)");
-    box.append(link);
+    actions.append(link);
   }
+  if (actions.childElementCount) box.append(actions);
+  if (reader) box.append(reader.panel);
   return box;
 }
 
@@ -447,6 +555,7 @@ function renderDecisions(decisions) {
     const matches = records.filter((record) => record.type === type);
     if (!matches.length) continue;
     const group = element("section", "decision-group");
+    group.dataset.type = type;
     group.append(element("h4", "", title));
     matches.forEach((record, index) => group.append(renderDecision(record, index === 0)));
     block.append(group);

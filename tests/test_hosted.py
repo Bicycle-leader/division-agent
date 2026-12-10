@@ -31,7 +31,9 @@ def request(handler, method, path, body=None, *, host="division-agent.vercel.app
 
     response = HTTPResponse(Mock(makefile=Mock(return_value=BytesIO(output.getvalue()))))
     response.begin()
-    return response.status, response.headers, json.loads(response.read())
+    content = response.read()
+    payload = json.loads(content) if response.headers.get_content_type() == "application/json" and content else content
+    return response.status, response.headers, payload
 
 
 class HostedTests(unittest.TestCase):

@@ -1,0 +1,97 @@
+"""Resolve supported public decision documents and serve them in the reader."""
+
+from functools import lru_cache
+import re
+from time import monotonic
+from urllib.parse import unquote, urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+from acrc_original import read_acrc_original
+from decision_review import _bundled, _public_link
+from law_original_text import read_law_original
+
+
+ORIGINAL_PATH = "/api/decision-original"
+MAX_BYTES = 4_000_000
+_LAW_HOSTS = {"law.go.kr", "www.law.go.kr"}
+_ACRC_HOSTS = {"acrc.go.kr", "www.acrc.go.kr"}
+_LAW_PATHS = {
+    "/precInfoP.do", "/LSW/precInfoP.do", "/detcInfoP.do", "/LSW/detcInfoP.do",
+    "/cgmExpcInfoP.do", "/LSW/cgmExpcInfoP.do", "/cmtInfoP.do", "/LSW/cmtInfoP.do",
+    "/acrInfoP.do", "/LSW/acrInfoP.do",
+}
+_ACRC_PATHS = {"/board.es", "/boardDownload.es"}
+_ID = re.compile(r"(?:online-)?(precedent|constitutional|molit|acrc)-([0-9]{1,12})|public-(molit)-([0-9]{1,12})")
+
+
+class OriginalUnavailable(ValueError):
+    """A recognized document is unavailable in the embedded reader."""
+
+
+def _allowed(url):
+    try:
+        parts = urlsplit(url)
+        if parts.scheme != "https" or parts.username or parts.password or parts.port not in {443, None}:
+            return False
+    except ValueError:
+        return False
+    path = unquote(parts.path)
+    return (parts.hostname in _LAW_HOSTS and (path in _LAW_PATHS or path.startswith("/국민권익위원회/"))
+            or parts.hostname in _ACRC_HOSTS and path in _ACRC_PATHS)
+
+
+class _OfficialRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _allowed(newurl):
+            raise OriginalUnavailable("공식 원문 주소가 변경되었습니다. 공식 사이트에서 확인해 주세요.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _fetch(url):
+    if not _allowed(url):
+        raise OriginalUnavailable("페이지 안에서 열 수 없는 원문 주소입니다.")
+    request = Request(url, headers={"Accept": "text/html, application/pdf", "User-Agent": "LandQA/1.0"})
+    with build_opener(_OfficialRedirects()).open(request, timeout=5) as response:
+        body = response.read(MAX_BYTES + 1)
+        if len(body) > MAX_BYTES:
+            raise OriginalUnavailable("페이지 안에서 열람할 수 있는 크기를 초과했습니다. 공식 사이트에서 열 수 있습니다.")
+        return body, response.headers.get("Content-Type", "")
+
+
+def _resolve(record_id):
+    match = _ID.fullmatch(record_id)
+    if not match:
+        return None
+    bundled = next((item for item in _bundled() if item["id"] == record_id), None)
+    if bundled:
+        return bundled["type"], bundled["url"]
+    if not record_id.startswith(("online-", "public-")):
+        return None
+    kind = match[1] or match[3]
+    serial = match[2] or match[4]
+    if kind == "acrc":
+        return kind, "https://www.law.go.kr/LSW/acrInfoP.do?" + urlencode({"acrSeq": serial})
+    return kind, _public_link(kind, serial, "", "")
+
+
+@lru_cache(maxsize=8)
+def _read_record(record_id, interval):
+    source = _resolve(record_id)
+    if not source:
+        return None
+    kind, url = source
+    if kind == "acrc" and urlsplit(url).hostname in _ACRC_HOSTS:
+        document = read_acrc_original(url, _fetch)
+        if document.get("kind") == "unavailable":
+            raise OriginalUnavailable(document.get("message") or "공식 사이트에서 원문을 확인해 주세요.")
+        return document
+    sections = read_law_original(kind, url, _fetch)
+    if not sections:
+        raise OriginalUnavailable("공식 사이트에서 원문 본문을 가져오지 못했습니다. 공식 원문 링크로 확인할 수 있습니다.")
+    return {"kind": "text", "sections": sections}
+
+
+def decision_original(record_id):
+    if len(record_id) > 64:
+        return None
+    return _read_record(record_id, int(monotonic() // 300))
