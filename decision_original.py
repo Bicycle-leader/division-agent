@@ -1,6 +1,7 @@
 """Resolve supported public decision documents and serve them in the reader."""
 
 from functools import lru_cache
+from io import BytesIO
 import re
 from time import monotonic
 from urllib.parse import unquote, urlencode, urlsplit
@@ -74,6 +75,29 @@ def _resolve(record_id):
     return kind, _public_link(kind, serial, "", "")
 
 
+def _pdf_sections(body):
+    """Keep the complete PDF and offer its page text in browsers without a PDF viewer."""
+    try:
+        from pypdf import PdfReader
+        from pypdf.errors import PdfReadError
+    except ImportError:
+        return []
+
+    try:
+        reader = PdfReader(BytesIO(body))
+        if reader.is_encrypted or len(reader.pages) > 100:
+            return []
+        sections = []
+        for number, page in enumerate(reader.pages, 1):
+            text = (page.extract_text() or "").replace("\x00", "").strip()
+            if not text:
+                text = "이 쪽의 이미지와 표는 아래 PDF에서 확인할 수 있습니다."
+            sections.append({"title": f"{number}쪽", "text": text})
+        return sections
+    except (PdfReadError, ValueError, RecursionError):
+        return []
+
+
 @lru_cache(maxsize=8)
 def _read_record(record_id, interval):
     source = _resolve(record_id)
@@ -84,6 +108,10 @@ def _read_record(record_id, interval):
         document = read_acrc_original(url, _fetch)
         if document.get("kind") == "unavailable":
             raise OriginalUnavailable(document.get("message") or "공식 사이트에서 원문을 확인해 주세요.")
+        if document["kind"] == "pdf":
+            sections = _pdf_sections(document["body"])
+            if sections:
+                document["sections"] = sections
         return document
     sections = read_law_original(kind, url, _fetch)
     if not sections:

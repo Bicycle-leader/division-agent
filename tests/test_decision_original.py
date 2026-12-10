@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from app import make_handler
 from decision_original import OriginalUnavailable, decision_original
+from law_original_text import read_law_original
 from test_hosted import request
 
 
@@ -34,12 +35,33 @@ class DecisionOriginalTests(unittest.TestCase):
             self.assertEqual("application/json", headers.get_content_type())
             self.assertEqual({"kind": "text", "sections": sections}, result)
 
+    def test_law_reader_retains_official_header_and_nested_headings(self):
+        html = """
+            <div id="conTop"><h2>토지분할</h2><p>대법원 2023. 1. 1. 선고</p></div>
+            <div id="conScroll02">
+              <h4>전문</h4><p>사건 정보</p>
+              <h5>【주문】</h5><p>상고를 기각한다.</p>
+              <h6>【이유】</h6><p>첫 문단.</p><p>마지막 문단.</p>
+            </div>
+            <div><p>사이트 도구</p></div>
+        """
+        sections = read_law_original("precedent", "official", lambda _: (html.encode(), "text/html"))
+        self.assertEqual({"title": "공식 문서 정보", "text": "토지분할\n\n대법원 2023. 1. 1. 선고"}, sections[0])
+        self.assertEqual([
+            {"title": "", "text": "사건 정보"},
+            {"title": "주문", "text": "상고를 기각한다."},
+            {"title": "이유", "text": "첫 문단.\n\n마지막 문단."},
+        ], sections[1]["subsections"])
+        self.assertEqual("사건 정보\n\n주문\n상고를 기각한다.\n\n이유\n첫 문단.\n\n마지막 문단.", sections[1]["text"])
+
     def test_pdf_metadata_and_binary_share_the_same_origin(self):
         pdf = b"%PDF-1.7\nfixture"
-        with patch("landqa_http.decision_original", return_value={"kind": "pdf", "body": pdf}):
+        sections = [{"title": "1쪽", "text": "주문"}, {"title": "2쪽", "text": "결론"}]
+        with patch("landqa_http.decision_original", return_value={"kind": "pdf", "body": pdf, "sections": sections}):
             code, _, metadata = request(HOSTED, "GET", ENDPOINT + "?id=acrc-94985")
             self.assertEqual(200, code)
             self.assertEqual(ENDPOINT + "?id=acrc-94985&format=pdf", metadata["url"])
+            self.assertEqual(sections, metadata["sections"])
             code, headers, body = request(HOSTED, "GET", metadata["url"])
         self.assertEqual(200, code)
         self.assertEqual("application/pdf", headers.get_content_type())

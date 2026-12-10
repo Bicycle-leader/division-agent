@@ -423,33 +423,79 @@ function decisionPdfUrl(value, id) {
   return "";
 }
 
-function decisionOriginalContent(result, record) {
-  if (result?.kind === "text" && Array.isArray(result.sections)) {
-    const content = document.createDocumentFragment();
-    for (const section of result.sections) {
-      if (typeof section?.text !== "string" || !section.text.trim()) continue;
-      const block = element("section", "decision-original-section");
-      if (typeof section.title === "string" && section.title.trim()) block.append(element("h5", "", section.title));
+function decisionTextSections(sections) {
+  if (!Array.isArray(sections)) return null;
+  const content = document.createDocumentFragment();
+  const headings = [];
+  function appendHeading(block, level, title) {
+    const heading = element(level, "", title);
+    heading.tabIndex = -1;
+    block.append(heading);
+    headings.push(heading);
+  }
+
+  for (const section of sections) {
+    if (typeof section?.text !== "string" || !section.text.trim()) continue;
+    const block = element("section", "decision-original-section");
+    if (typeof section.title === "string" && section.title.trim()) {
+      appendHeading(block, "h5", section.title.trim());
+    }
+    const subsections = section.subsections;
+    // Use the source layout only when it accounts for the complete original text.
+    if (Array.isArray(subsections) &&
+        subsections.every(item => typeof item?.title === "string" && typeof item?.text === "string") &&
+        subsections.map(item => [item.title, item.text].filter(Boolean).join("\n")).join("\n\n") === section.text) {
+      for (const item of subsections) {
+        if (item.title) appendHeading(block, "h6", item.title);
+        if (item.text) block.append(element("p", "", item.text));
+      }
+    } else {
       block.append(element("p", "", section.text));
-      content.append(block);
     }
-    return content.childElementCount ? content : null;
+    content.append(block);
   }
-  if (result?.kind === "pdf") {
-    const url = decisionPdfUrl(result.url, record.id);
-    if (url) {
-      const frame = element("iframe", "decision-original-pdf");
-      frame.title = record.title + " PDF 원문";
-      frame.referrerPolicy = "no-referrer";
-      frame.src = url;
-      return frame;
+  if (headings.length > 1) {
+    const navigation = element("nav", "decision-original-navigation");
+    navigation.setAttribute("aria-label", "원문 항목 이동");
+    for (const heading of headings) {
+      const jump = element("button", "decision-original-jump", heading.textContent);
+      jump.type = "button";
+      jump.addEventListener("click", () => {
+        heading.focus({preventScroll: true});
+        heading.scrollIntoView({block: "start"});
+      });
+      navigation.append(jump);
     }
+    content.prepend(navigation);
   }
-  return null;
+  return content.childElementCount ? content : null;
+}
+
+function decisionOriginalContent(result, record) {
+  if (result?.kind === "text") return decisionTextSections(result.sections);
+  if (result?.kind !== "pdf") return null;
+
+  const content = document.createDocumentFragment();
+  const sections = decisionTextSections(result.sections);
+  if (sections) {
+    const textView = element("details", "decision-pdf-text");
+    textView.open = window.matchMedia("(max-width: 720px)").matches;
+    textView.append(element("summary", "", "PDF 본문 텍스트"), sections);
+    content.append(textView);
+  }
+  const url = decisionPdfUrl(result.url, record.id);
+  if (url) {
+    const frame = element("iframe", "decision-original-pdf");
+    frame.title = record.title + " PDF 원문";
+    frame.referrerPolicy = "no-referrer";
+    frame.src = url;
+    content.append(frame);
+  }
+  return content.childElementCount ? content : null;
 }
 
 function decisionOriginalReader(record) {
-  const toggle = element("button", "decision-original-toggle", "페이지에서 원문 보기");
+  const toggle = element("button", "decision-original-toggle", "원문 전체 보기");
   const panel = element("div", "decision-original");
   panel.id = "decision-original-" + (++decisionOriginalCount);
   panel.hidden = true;
@@ -467,7 +513,7 @@ function decisionOriginalReader(record) {
     const status = element("p", "legal-note", "공식 원문을 불러오는 중입니다.");
     status.setAttribute("role", "status");
     panel.replaceChildren(status);
-    let message = "공식 원문을 불러오지 못했습니다. 다시 시도하거나 공식 원문 링크를 이용하세요.";
+    let message = "공식 원문을 불러오지 못했습니다. 다시 시도하거나 공식 사이트에서 확인하세요.";
     try {
       const response = await fetch(decisionOriginalApi + "?" + new URLSearchParams({id: record.id}));
       const result = await response.json();
@@ -503,15 +549,15 @@ function decisionOriginalReader(record) {
     const open = panel.hidden;
     panel.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
-    toggle.textContent = open ? "원문 접기" : "페이지에서 원문 보기";
+    toggle.textContent = open ? "원문 접기" : "원문 전체 보기";
     if (open) load();
   });
   return {toggle, panel};
 }
 
-function renderDecision(record, open) {
+function renderDecision(record) {
   const box = element("details", "source decision");
-  box.open = open;
+  box.open = true;
   const summary = element("summary", "", record.title);
   const meta = [record.agency, record.date, record.number, record.summary_kind].filter((value) => typeof value === "string" && value.trim());
   if (meta.length) summary.append(element("span", "source-meta", meta.join(" · ")));
@@ -557,7 +603,13 @@ function renderDecisions(decisions) {
     const group = element("section", "decision-group");
     group.dataset.type = type;
     group.append(element("h4", "", title));
-    matches.forEach((record, index) => group.append(renderDecision(record, index === 0)));
+    for (const record of matches.slice(0, 3)) group.append(renderDecision(record));
+    if (matches.length > 3) {
+      const more = element("details", "decision-more");
+      more.append(element("summary", "", "관련 자료 더 보기 (" + (matches.length - 3) + "건)"));
+      for (const record of matches.slice(3)) more.append(renderDecision(record));
+      group.append(more);
+    }
     block.append(group);
     found = true;
   }

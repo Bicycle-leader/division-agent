@@ -5,6 +5,7 @@ import re
 
 
 _BODY_ID = "conScroll02"
+_HEADER_ID = "conTop"
 _HEADINGS = {
     "precedent": {"전문", "판결요지", "판시사항"},
     "constitutional": {"전문", "결정요지", "판시사항"},
@@ -29,22 +30,42 @@ class _OfficialBody(HTMLParser):
     def __init__(self):
         super().__init__()
         self.sections = []
+        self.header = ""
+        self.container = ""
         self.depth = 0
         self.done = False
         self.ignored = []
         self.heading = None
         self.title = "전문"
+        self.subheading = ""
+        self.subsections = []
         self.parts = []
 
-    def _finish_section(self):
+    def _finish_subsection(self):
         text = _readable_text(self.parts)
-        if text:
-            self.sections.append({"title": self.title, "text": text})
+        if text or self.subheading:
+            self.subsections.append({"title": self.subheading, "text": text})
         self.parts.clear()
+        self.subheading = ""
+
+    def _finish_section(self):
+        self._finish_subsection()
+        if not self.subsections:
+            return
+        text = "\n\n".join("\n".join(part for part in (item["title"], item["text"]) if part)
+                           for item in self.subsections)
+        section = {"title": self.title, "text": text}
+        if any(item["title"] for item in self.subsections):
+            section["subsections"] = self.subsections
+        self.sections.append(section)
+        self.subsections = []
 
     def handle_starttag(self, tag, attrs):
         if not self.depth:
-            if not self.done and tag == "div" and dict(attrs).get("id") == _BODY_ID:
+            container = dict(attrs).get("id")
+            if tag == "div" and ((container == _HEADER_ID and not self.header)
+                                  or (container == _BODY_ID and not self.done)):
+                self.container = container
                 self.depth = 1
             return
 
@@ -55,8 +76,11 @@ class _OfficialBody(HTMLParser):
             return
         if tag == "div":
             self.depth += 1
-        if tag == "h4":
+        if self.container == _BODY_ID and tag == "h4":
             self._finish_section()
+            self.heading = []
+        elif self.container == _BODY_ID and tag in {"h5", "h6"}:
+            self._finish_subsection()
             self.heading = []
         elif tag in _BLOCKS or tag in {"br", "hr"}:
             self.parts.append("\n")
@@ -70,16 +94,25 @@ class _OfficialBody(HTMLParser):
             if tag == self.ignored[-1]:
                 self.ignored.pop()
             return
-        if tag == "h4" and self.heading is not None:
-            self.title = _readable_text(self.heading).strip("【】〖〗[] ") or "전문"
+        if tag in {"h4", "h5", "h6"} and self.heading is not None:
+            heading = _readable_text(self.heading).strip("【】〖〗[] ")
+            if tag == "h4":
+                self.title = heading or "전문"
+            else:
+                self.subheading = heading
             self.heading = None
         elif tag in _BLOCKS:
             self.parts.append("\n")
         if tag == "div":
             self.depth -= 1
             if not self.depth:
-                self._finish_section()
-                self.done = True
+                if self.container == _HEADER_ID:
+                    self.header = _readable_text(self.parts)
+                    self.parts.clear()
+                else:
+                    self._finish_section()
+                    self.done = True
+                self.container = ""
 
     def handle_data(self, data):
         if self.depth and not self.ignored:
@@ -106,5 +139,8 @@ def read_law_original(kind, source_url, fetch):
     body.feed(html)
     body.close()
     if body.done and any(section["title"] in titles for section in body.sections):
-        return body.sections
+        sections = []
+        if body.header:
+            sections.append({"title": "공식 문서 정보", "text": body.header})
+        return sections + body.sections
     return []

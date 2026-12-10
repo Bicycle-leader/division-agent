@@ -99,6 +99,11 @@ class JsonHandler(BaseHTTPRequestHandler):
         if document["kind"] == "pdf":
             if kind != "pdf":
                 url = ORIGINAL_PATH + "?" + urlencode({"id": record_id, "format": "pdf"})
+                preview = {"kind": "pdf", "url": url}
+                if document.get("sections"):
+                    preview["sections"] = document["sections"]
+                if len(raw := json.dumps(preview, ensure_ascii=False).encode()) <= MAX_BYTES:
+                    return self.send_data(200, raw, "application/json")
                 return self.send_json({"kind": "pdf", "url": url})
             body = document["body"]
             if not body.startswith(b"%PDF-") or len(body) > MAX_BYTES:

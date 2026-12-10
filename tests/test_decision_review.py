@@ -57,3 +57,11 @@ class DecisionReviewTests(unittest.TestCase):
         self.assertEqual(200, status)
         self.assertTrue({"cases", "handbook"}.intersection(source["doc"] for source in result["sources"]))
         self.assertIn("2023두50349", {row["number"] for row in result["decisions"]["records"]})
+
+    def test_all_matched_records_are_available_to_expand(self):
+        records = tuple({"id": f"precedent-{index}", "type": "precedent", "title": "토지분할 판례",
+                         "date": "2025-01-01", "number": f"2025두{index}", "keywords": ["토지분할"]}
+                        for index in range(1, 6))
+        with patch("decision_review._bundled", return_value=records):
+            result = review_decisions("토지분할", registry=LawRegistry("", today=TODAY), today=TODAY)
+        self.assertEqual([row["id"] for row in records], [row["id"] for row in result["records"]])

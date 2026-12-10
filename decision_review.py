@@ -256,7 +256,7 @@ def review_decisions(question, history=(), *, registry=None, today=None):
         selected = list(unique.values())
         if kind == "molit":
             selected.sort(key=lambda row: row["date"], reverse=True)
-        by_kind.extend(selected[:3])
+        by_kind.extend(selected)
 
     if not (registry.configured or public):
         return {"records": by_kind, "status": "offline", "message": "수록한 공식 자료를 검색했습니다. 실시간 조회에는 국가법령정보센터 API 권한이 필요합니다."}
