@@ -1,2 +1,3 @@
 /.local-data/
+/android/dist/
 __pycache__/
