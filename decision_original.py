@@ -10,6 +10,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from acrc_original import read_acrc_original
 from decision_review import _bundled, _public_link
 from law_original_text import LinkedTaxOriginal, read_law_original
+from law_registry import LawRegistry, LawRegistryError, _official_date, _value
 
 
 ORIGINAL_PATH = "/api/decision-original"
@@ -22,6 +23,7 @@ _LAW_PATHS = {
     "/acrInfoP.do", "/LSW/acrInfoP.do",
 }
 _ACRC_PATHS = {"/board.es", "/boardDownload.es"}
+_TAX_SEARCH = "https://taxlaw.nts.go.kr/pd/USEPDA001M.do?ntstDcmClCd=09"
 _ID = re.compile(r"(?:online-)?(precedent|constitutional|molit|acrc)-([0-9]{1,12})|public-(molit)-([0-9]{1,12})")
 
 
@@ -47,6 +49,8 @@ def _allowed(url):
 
 class _OfficialRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urlsplit(req.full_url).path.endswith("/precInfoP.do") and urlsplit(newurl).hostname == "taxlaw.nts.go.kr":
+            raise LinkedTaxOriginal
         if not _allowed(newurl):
             raise OriginalUnavailable("공식 원문 주소가 변경되었습니다. 공식 사이트에서 확인해 주세요.")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -63,11 +67,16 @@ def _fetch(url):
         return body, response.headers.get("Content-Type", "")
 
 
+@lru_cache(maxsize=1)
+def _catalog_by_id():
+    return {item["id"]: item for item in reversed(_bundled())}
+
+
 def _resolve(record_id):
     match = _ID.fullmatch(record_id)
     if not match:
         return None
-    bundled = next((item for item in _bundled() if item["id"] == record_id), None)
+    bundled = _catalog_by_id().get(record_id)
     if bundled:
         return bundled["type"], bundled["url"]
     if not record_id.startswith(("online-", "public-")):
@@ -75,6 +84,25 @@ def _resolve(record_id):
     kind = match[1] or match[3]
     serial = match[2] or match[4]
     return kind, _public_link(kind, serial)
+
+
+def _tax_case(record_id):
+    catalog = _catalog_by_id()
+    record = catalog.get(record_id) or catalog.get(record_id.removeprefix("online-"))
+    if record:
+        return record["number"], record["agency"], record["date"]
+    registry = LawRegistry()
+    if not registry.configured:
+        return None
+    serial = record_id.rsplit("-", 1)[-1]
+    try:
+        detail = registry.decision_detail("prec", serial)
+    except LawRegistryError:
+        return None
+    if _value(detail, "판례정보일련번호", "판례일련번호") != serial:
+        return None
+    issued = _official_date(_value(detail, "선고일자"))
+    return _value(detail, "사건번호"), _value(detail, "법원명"), issued.isoformat() if issued else ""
 
 
 def _pdf_sections(body):
@@ -115,16 +143,24 @@ def _read_record(record_id, interval):
             if sections:
                 document["sections"] = sections
         return document
+    linked_tax = False
     try:
         sections = read_law_original(kind, url, _fetch)
     except LinkedTaxOriginal:
+        linked_tax, sections = True, []
+    if sections:
+        return {"kind": "text", "sections": sections}
+    if kind == "precedent" and (case := _tax_case(record_id)) and all(case[:2]):
+        from taxlaw_search import find_taxlaw_original
+
+        if document := find_taxlaw_original(*case):
+            return document
+    if linked_tax:
         raise OriginalUnavailable(
-            "국가법령정보센터의 국세청 원문 연결이 열리지 않습니다. 국세법령정보시스템에서 사건번호로 검색할 수 있습니다.",
-            alternate_url="https://taxlaw.nts.go.kr/is/USEISA001M.do",
-        ) from None
-    if not sections:
-        raise OriginalUnavailable("공식 사이트에서 원문 본문을 가져오지 못했습니다. 공식 원문 링크로 확인할 수 있습니다.")
-    return {"kind": "text", "sections": sections}
+            "같은 판결의 원문을 불러오지 못했습니다. 국세법령정보시스템에서 사건번호로 확인할 수 있습니다.",
+            alternate_url=_TAX_SEARCH,
+        )
+    raise OriginalUnavailable("공식 사이트에서 원문 본문을 가져오지 못했습니다. 공식 원문 링크로 확인할 수 있습니다.")
 
 
 def decision_original(record_id):

@@ -136,6 +136,8 @@ def read_law_original(kind, source_url, fetch):
             return []
         charset = re.search(r"charset\s*=\s*[\"']?([\w-]+)", content_type, re.I)
         html = raw.decode(charset[1] if charset else "utf-8-sig")
+    except LinkedTaxOriginal:
+        raise
     except (OSError, ValueError, LookupError):
         return []
 

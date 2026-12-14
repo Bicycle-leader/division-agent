@@ -78,11 +78,33 @@ class DecisionOriginalTests(unittest.TestCase):
 
     def test_tax_source_error_offers_official_search(self):
         html = b'<img src="/LSW/assets/images/common/nts_prec_link_error.png" alt="">'
-        with patch("decision_original._fetch", return_value=(html, "text/html")):
+        with patch("decision_original._fetch", return_value=(html, "text/html")), \
+                patch("decision_original._tax_case", return_value=None):
             code, _, result = request(HOSTED, "GET", ENDPOINT + "?id=online-precedent-123456")
         self.assertEqual(502, code)
         self.assertEqual("unavailable", result["kind"])
-        self.assertEqual("https://taxlaw.nts.go.kr/is/USEISA001M.do", result["alternate_url"])
+        self.assertEqual("https://taxlaw.nts.go.kr/pd/USEPDA001M.do?ntstDcmClCd=09", result["alternate_url"])
+
+    def test_missing_law_precedent_uses_catalog_identity_for_tax_original(self):
+        document = {
+            "kind": "text",
+            "sections": [{"title": "판결내용", "text": "주문과 이유가 포함된 공식 원문"}],
+            "official_url": "https://taxlaw.nts.go.kr/pd/USEPDA002P.do?ntstDcmId=200000000000022820",
+        }
+        with patch("decision_original.read_law_original", return_value=[]), \
+                patch("taxlaw_search.find_taxlaw_original", return_value=document) as lookup:
+            code, _, result = request(HOSTED, "GET", ENDPOINT + "?id=precedent-623801")
+        lookup.assert_called_once_with("2025누8260", "서울고등법원", "2026-07-24")
+        self.assertEqual(200, code)
+        self.assertEqual(document, result)
+
+    def test_available_primary_precedent_skips_tax_lookup(self):
+        sections = [{"title": "전문", "text": "국가법령정보센터 공식 원문"}]
+        with patch("decision_original.read_law_original", return_value=sections), \
+                patch("taxlaw_search.find_taxlaw_original") as lookup:
+            result = decision_original("precedent-239925")
+        lookup.assert_not_called()
+        self.assertEqual({"kind": "text", "sections": sections}, result)
 
     def test_public_live_record_uses_only_the_canonical_official_path(self):
         sections = [{"title": "회답", "text": "공식 회답입니다."}]

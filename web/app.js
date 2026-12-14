@@ -472,7 +472,18 @@ function decisionTextSections(sections) {
 }
 
 function decisionOriginalContent(result, record) {
-  if (result?.kind === "text") return decisionTextSections(result.sections);
+  if (result?.kind === "text") {
+    const content = decisionTextSections(result.sections);
+    const url = officialDecisionLink(result.official_url);
+    if (content && url) {
+      const link = element("a", "source-link", "국세법령정보시스템 원문 열기 ↗");
+      setLink(link, url);
+      const source = element("p", "official-source");
+      source.append(link);
+      content.prepend(source);
+    }
+    return content;
+  }
   if (result?.kind !== "pdf") return null;
 
   const content = document.createDocumentFragment();
