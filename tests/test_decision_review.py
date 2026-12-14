@@ -86,6 +86,13 @@ class DecisionReviewTests(unittest.TestCase):
             result = review_decisions("2007누1246 판례", registry=LawRegistry("", today=TODAY), today=TODAY)
         self.assertEqual(["precedent-233926", "precedent-234182"], [row["id"] for row in result["records"]])
 
+    def test_civil_dockets_find_tax_precedent_variants(self):
+        registry = LawRegistry("", today=TODAY)
+        result = review_decisions("2014가단3081 판례", registry=registry, today=TODAY)
+        self.assertEqual({"precedent-303398", "precedent-359086"}, {row["id"] for row in result["records"]})
+        result = review_decisions("2013가합17301 판례", registry=registry, today=TODAY)
+        self.assertIn("precedent-209686", {row["id"] for row in result["records"]})
+
     def test_bulk_listing_reads_last_page_and_reports_budget_limit(self):
         calls = []
 

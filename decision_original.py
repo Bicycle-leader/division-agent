@@ -2,6 +2,8 @@
 
 from functools import lru_cache
 from io import BytesIO
+import json
+from pathlib import Path
 import re
 from time import monotonic
 from urllib.parse import unquote, urlsplit
@@ -24,6 +26,7 @@ _LAW_PATHS = {
 }
 _ACRC_PATHS = {"/board.es", "/boardDownload.es"}
 _TAX_SEARCH = "https://taxlaw.nts.go.kr/pd/USEPDA001M.do?ntstDcmClCd=09"
+_TAX_INDEX = Path(__file__).resolve().parent / "data" / "decisions_tax_originals.json"
 _ID = re.compile(r"(?:online-)?(precedent|constitutional|molit|acrc)-([0-9]{1,12})|public-(molit)-([0-9]{1,12})")
 
 
@@ -70,6 +73,13 @@ def _fetch(url):
 @lru_cache(maxsize=1)
 def _catalog_by_id():
     return {item["id"]: item for item in reversed(_bundled())}
+
+
+@lru_cache(maxsize=1)
+def _tax_original_ids():
+    if not _TAX_INDEX.is_file():
+        return {}
+    return json.loads(_TAX_INDEX.read_text(encoding="utf-8"))["documents"]
 
 
 def _resolve(record_id):
@@ -143,14 +153,21 @@ def _read_record(record_id, interval):
             if sections:
                 document["sections"] = sections
         return document
-    linked_tax = False
+    tax_id = _tax_original_ids().get(record_id.removeprefix("online-")) if kind == "precedent" else None
+    linked_tax = bool(tax_id)
+    case = _tax_case(record_id) if linked_tax else None
+    if tax_id and case and all(case[:2]):
+        from taxlaw_search import read_taxlaw_document
+
+        if document := read_taxlaw_document(tax_id, *case):
+            return document
     try:
         sections = read_law_original(kind, url, _fetch)
     except LinkedTaxOriginal:
         linked_tax, sections = True, []
     if sections:
         return {"kind": "text", "sections": sections}
-    if kind == "precedent" and (case := _tax_case(record_id)) and all(case[:2]):
+    if kind == "precedent" and (case := case or _tax_case(record_id)) and all(case[:2]):
         from taxlaw_search import find_taxlaw_original
 
         if document := find_taxlaw_original(*case):

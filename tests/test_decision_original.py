@@ -91,11 +91,23 @@ class DecisionOriginalTests(unittest.TestCase):
             "sections": [{"title": "판결내용", "text": "주문과 이유가 포함된 공식 원문"}],
             "official_url": "https://taxlaw.nts.go.kr/pd/USEPDA002P.do?ntstDcmId=200000000000022820",
         }
-        with patch("decision_original.read_law_original", return_value=[]), \
+        with patch("decision_original._tax_original_ids", return_value={}), \
+                patch("decision_original.read_law_original", return_value=[]), \
                 patch("taxlaw_search.find_taxlaw_original", return_value=document) as lookup:
             code, _, result = request(HOSTED, "GET", ENDPOINT + "?id=precedent-623801")
         lookup.assert_called_once_with("2025누8260", "서울고등법원", "2026-07-24")
         self.assertEqual(200, code)
+        self.assertEqual(document, result)
+
+    def test_audited_tax_precedent_loads_the_verified_document_id_directly(self):
+        tax_id = "000000000000138938"
+        document = {"kind": "text", "sections": [{"title": "전문", "text": "같은 사건의 공식 판결문"}]}
+        with patch("decision_original._tax_original_ids", return_value={"precedent-306594": tax_id}), \
+                patch("decision_original.read_law_original") as primary, \
+                patch("taxlaw_search.read_taxlaw_document", return_value=document) as lookup:
+            result = decision_original("precedent-306594")
+        primary.assert_not_called()
+        lookup.assert_called_once_with(tax_id, "2010구단8686", "서울행정법원", "2010-11-09")
         self.assertEqual(document, result)
 
     def test_available_primary_precedent_skips_tax_lookup(self):

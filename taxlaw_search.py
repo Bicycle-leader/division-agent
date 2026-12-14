@@ -14,10 +14,12 @@ _ORIGIN = "https://taxlaw.nts.go.kr"
 _SEARCH_PAGE = _ORIGIN + "/pd/USEPDA001M.do?ntstDcmClCd=09"
 _SEARCH_ACTION = "ASIPDI002PR01"
 _DETAIL_ACTION = "ASIQTB002PR01"
-_DOCKET = re.compile(r"[0-9]{2,4}[가-힣]{1,5}[0-9]{1,9}")
+_DOCKET = re.compile(r"([0-9]{2,4})([가-힣]{1,5})([0-9]{1,9})")
 _DOCUMENT_ID = re.compile(r"[0-9]{18}")
 _RESULTS_PER_PAGE = 10
+_MAX_SEARCH_PAGES = 4
 _MAX_BYTES = 4_000_000
+_SOURCE_ERRORS = (OSError, ValueError, HTTPException, RecursionError)
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -78,8 +80,7 @@ def _candidates(results, number, agency, date):
     return candidates
 
 
-def find_taxlaw_original(number, agency, date):
-    """Look up a cited judgment without accepting an approximate docket match."""
+def _case_identity(number, agency, date):
     if not isinstance(number, str) or not isinstance(agency, str):
         return None
     number = _key(number)
@@ -87,37 +88,89 @@ def find_taxlaw_original(number, agency, date):
     issued = _published_date(date)
     if not _DOCKET.fullmatch(number) or not agency or (date and not issued):
         return None
+    return number, agency, issued
+
+
+def _read_document(document_id, number, agency, date, deadline):
+    official_url = _ORIGIN + "/pd/USEPDA002P.do?" + urlencode({"ntstDcmId": document_id})
+    payload = _action(_DETAIL_ACTION, {"dcmDVO": {"ntstDcmId": document_id}}, official_url, deadline)
+    metadata = payload.get("dcmDVO")
+    if not isinstance(metadata, dict) or metadata.get("ntstDcmId") != document_id or metadata.get("ntstDcmClCd") != "09":
+        return None
+    document = read_taxlaw_original(payload, number=number, agency=agency, date=date)
+    return dict(document, official_url=official_url) if document else None
+
+
+def read_taxlaw_document(document_id, number, agency, date):
+    """Read a known official document and still verify its court citation."""
+    identity = _case_identity(number, agency, date)
+    if not identity or not isinstance(document_id, str) or not _DOCUMENT_ID.fullmatch(document_id):
+        return None
+    try:
+        return _read_document(document_id, *identity, monotonic() + 4)
+    except _SOURCE_ERRORS:
+        return None
+
+
+def _search_candidates(parameters, identity, deadline):
+    number, agency, issued = identity
+    candidates = {}
+    for page in range(1, _MAX_SEARCH_PAGES + 1):
+        try:
+            results = _action(_SEARCH_ACTION, dict(parameters, startCount=page), _SEARCH_PAGE, deadline)
+        except _SOURCE_ERRORS:
+            return {}, "search_unavailable"
+        candidates.update(_candidates(results, number, agency, issued))
+        rows = results.get("body")
+        if not isinstance(rows, list):
+            return {}, "search_unavailable"
+        if len(rows) < _RESULTS_PER_PAGE or (issued and candidates):
+            return candidates, "ok" if candidates else "no_exact_match"
+    return {}, "search_limit"
+
+
+def inspect_taxlaw_original(number, agency, date):
+    """Return an exact original and an audit status, including source failures."""
+    identity = _case_identity(number, agency, date)
+    if not identity:
+        return None, "invalid_identity"
+    number, agency, issued = identity
+    date_filter = issued.replace("-", "")
     parameters = {
-        "startCount": 1,
         "viewCount": _RESULTS_PER_PAGE,
         "schDtBase": "DCM_RGT_DTM",
-        "bltnStrtDt": "",
-        "bltnEndDt": "",
+        "bltnStrtDt": date_filter,
+        "bltnEndDt": date_filter,
         "collectionName": "precedent,precedent_gr",
         "dcmClCdCtl": ["001_09"],
-        "icldVcbCtl": [number],
         "exclVcbCtl": [],
         "ntstTlawClCdList": [],
         "sortField": "DCM_RGT_DTM/DESC",
     }
     deadline = monotonic() + 8
-    try:
-        results = _action(_SEARCH_ACTION, parameters, _SEARCH_PAGE, deadline)
-    except (OSError, ValueError, HTTPException, RecursionError):
-        return None
-    candidates = _candidates(results, number, agency, issued)
+    candidates, status = _search_candidates(dict(parameters, icldVcbCtl=[number]), identity, deadline)
+    if status in {"no_exact_match", "search_limit"}:
+        formatted = "-".join(_DOCKET.fullmatch(number).groups())
+        candidates, fallback_status = _search_candidates(dict(parameters, icldVcbCtl=[formatted]), identity, deadline)
+        if fallback_status != "no_exact_match":
+            status = fallback_status
+    if not candidates:
+        return None, status
     if len(set(candidates.values())) > 1:
-        return None
-    for document_id, candidate_date in list(candidates.items())[:2]:
-        official_url = _ORIGIN + "/pd/USEPDA002P.do?" + urlencode({"ntstDcmId": document_id})
+        return None, "ambiguous_match"
+    failed = False
+    for document_id, candidate_date in candidates.items():
         try:
-            payload = _action(_DETAIL_ACTION, {"dcmDVO": {"ntstDcmId": document_id}}, official_url, deadline)
-            metadata = payload.get("dcmDVO")
-            if not isinstance(metadata, dict) or metadata.get("ntstDcmId") != document_id or metadata.get("ntstDcmClCd") != "09":
-                continue
-            document = read_taxlaw_original(payload, number=number, agency=agency, date=candidate_date)
-        except (OSError, ValueError, HTTPException, RecursionError):
+            document = _read_document(document_id, number, agency, candidate_date, deadline)
+        except _SOURCE_ERRORS:
+            failed = True
             continue
         if document:
-            return dict(document, official_url=official_url)
-    return None
+            return document, "ok"
+    return None, "detail_unavailable" if failed else "no_verified_body"
+
+
+def find_taxlaw_original(number, agency, date):
+    """Look up a cited judgment without accepting an approximate docket match."""
+    document, _status = inspect_taxlaw_original(number, agency, date)
+    return document
